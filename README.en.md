@@ -27,13 +27,13 @@
 
 ---
 
-## 🎬 Live Demo (2D Classic · Auto Solo↔Duo + E2EE)
+## 🎬 Live Demo (2D Classic · All 9 Co-Working Features in 24s)
 
 <div align="center">
-  <img src="docs/cowork-demo-2d.webp" alt="KuroCat Duo 2D Live Co-Working Recording" width="564" />
+  <img src="docs/cowork-demo-2d.webp" alt="KuroCat Duo 2D Full-Feature Live Recording" width="564" />
   <br />
   <sub>
-    Transparent click-through overlay over a code editor: pure solo 2D Black Cat (420×440, zero waiting clutter) → partner joins via E2EE &amp; auto-expands to one shared keyboard + symmetric dual mice → simultaneous mouse clicks &amp; typing → synchronized Pomodoro with headsets → cross-screen petting → privacy eye-cover → partner leaves &amp; auto-shrinks back to solo
+    Transparent click-through overlay over a code editor: pure solo 2D Black Cat (420×440) → random room-join greeting (💢 mutual hiss) → symmetric dual mice → 🔥 dual typing combo fire → ✋ two-way high-five → 🐟 toss fish &amp; ☕ coffee cheers → 🤖 AI coding watch + 🍅 Pomodoro headsets → 🎉 confetti celebration → 👀 stacked dual-cat edge-peek → auto-shrinks back to solo
   </sub>
 </div>
 
