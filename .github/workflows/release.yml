@@ -270,3 +270,19 @@ jobs:
           files: |
             KuroCat-*-linux-${{ matrix.arch }}.deb
             KuroCat-*-linux-${{ matrix.arch }}.AppImage
+
+  publish-release:
+    needs: [build-windows, build-macos, build-linux]
+    if: >-
+      always() &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      (needs.build-windows.result == 'success' || needs.build-macos.result == 'success' || needs.build-linux.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish GitHub Release (enables in-app auto-updater)
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "KuroCat Duo ${{ github.ref_name }}"
+          draft: false
+          make_latest: true
+          generate_release_notes: true

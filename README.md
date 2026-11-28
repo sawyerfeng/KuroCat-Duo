@@ -9,6 +9,7 @@
   <p>
     <strong>🇨🇳 简体中文</strong> &nbsp;·&nbsp;
     <a href="./README.en.md">🇺🇸 English</a> &nbsp;·&nbsp;
+    <a href="https://github.com/sawyerfeng/KuroCat-Duo/releases/latest">📦 下载安装包（Win / macOS / Linux）</a> &nbsp;·&nbsp;
     <a href="./cowork-relay/README.md">🐳 自建 Docker 联机服务端</a> &nbsp;·&nbsp;
     <a href="https://github.com/qianyiai/KuroCat">⭐ 致敬原项目 KuroCat</a>
   </p>
