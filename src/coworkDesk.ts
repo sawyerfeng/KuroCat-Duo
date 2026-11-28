@@ -3,6 +3,7 @@ import {
   KuroCatEngine,
   type CatHitZone,
   type KeyboardOrientation,
+  type PeekEdge,
   type TailKeyMode,
 } from './catEngine';
 import { DEFAULT_BUILTIN_CATS, type CatSkinConfig } from './catSkins';
@@ -11,6 +12,7 @@ import type { CollarColorId, KuroCatEngine3D } from './catEngine3d';
 import type {
   CoworkBubbleEvent,
   CoWorkGreetKind,
+  CoWorkMoodEvent,
   CoworkInputEvent,
   CoworkInteractAction,
   CoworkLayout,
@@ -92,6 +94,9 @@ export class CoWorkDeskController {
   private joinWelcomeFallbackTimer: number | null = null;
   private activeGreetKind: CoWorkGreetKind | null = null;
   private activeGreetAt = 0;
+  private currentPeekEdge: PeekEdge = 'none';
+  private currentPeekPreview: PeekEdge = 'none';
+  private peerHighFiveUntil = 0;
 
   // Shared Pomodoro timer state
   private pomoState: 'idle' | 'start' | 'break' = 'idle';
@@ -130,6 +135,10 @@ export class CoWorkDeskController {
       this.hidePeerBubble();
       this.peerConnected = false;
       this.peerPrivacy = false;
+      this.peerHighFiveUntil = 0;
+      this.currentPeekEdge = 'none';
+      this.currentPeekPreview = 'none';
+      this.els.deskStageEl.classList.remove('cowork-peeking');
       this.stopAndDisposePeer();
       return;
     }
@@ -426,12 +435,59 @@ export class CoWorkDeskController {
     }
   }
 
+  public setPeerHighFivePending(durationMs: number): void {
+    this.peerHighFiveUntil = durationMs > 0 ? Date.now() + durationMs : 0;
+  }
+
+  public isPeerHighFivePending(): boolean {
+    return Date.now() < this.peerHighFiveUntil;
+  }
+
+  public triggerPeerMood(kind: CoWorkMoodEvent): void {
+    if (!this.enabled || !this.peerConnected) return;
+    this.getActivePeerEngine()?.triggerCoWorkGreet?.(kind, -1);
+  }
+
+  public setComboHeat(heat: number): void {
+    this.peerEngine2d?.setComboHeat(heat);
+    this.peerEngine3d?.setComboHeat(heat);
+  }
+
+  public isPeerAsleep(): boolean {
+    return Boolean(this.getActivePeerEngine()?.isAsleep?.());
+  }
+
+  public setPeekEdge(edge: PeekEdge): void {
+    this.currentPeekEdge = edge;
+    const peeking = this.enabled && (edge !== 'none' || this.currentPeekPreview !== 'none');
+    this.els.deskStageEl.classList.toggle('cowork-peeking', peeking);
+    this.peerEngine2d?.setPeekVerticalOffset(peeking ? 74 : 0);
+    this.peerEngine3d?.setPeekVerticalOffset(peeking ? -0.46 : 0);
+    this.peerEngine2d?.setPeekEdge(edge);
+    this.peerEngine3d?.setPeekEdge(edge);
+  }
+
+  public setPeekPreview(edge: PeekEdge): void {
+    this.currentPeekPreview = edge;
+    const peeking = this.enabled && (this.currentPeekEdge !== 'none' || edge !== 'none');
+    this.els.deskStageEl.classList.toggle('cowork-peeking', peeking);
+    this.peerEngine2d?.setPeekVerticalOffset(peeking ? 74 : 0);
+    this.peerEngine3d?.setPeekVerticalOffset(peeking ? -0.46 : 0);
+    this.peerEngine2d?.setPeekPreview(edge);
+    this.peerEngine3d?.setPeekPreview(edge);
+  }
+
   public onPeerTapAtClientPoint(clientX: number, clientY: number): CatHitZone {
     if (!this.enabled || !this.peerConnected) return null;
     const eng = this.getActivePeerEngine();
     if (!eng) return null;
     const zone = eng.onCatTapAtClientPoint(clientX, clientY);
     if (!zone) return null;
+    if (this.isPeerHighFivePending()) {
+      this.peerHighFiveUntil = 0;
+      this.hooks.onInteractPeer('highfive_accept');
+      return zone;
+    }
     if (zone === 'nose') {
       this.hooks.onInteractPeer('boop');
     } else if (zone === 'tail') {
@@ -636,6 +692,10 @@ export class CoWorkDeskController {
       this.peerEngine2d.setPrivacyMode(this.peerPrivacy);
       this.peerEngine2d.setFpsCap(this.localFpsCap);
       this.peerEngine2d.setRenderScale(this.localScale);
+      const peeking = this.currentPeekEdge !== 'none' || this.currentPeekPreview !== 'none';
+      this.peerEngine2d.setPeekVerticalOffset(peeking ? 74 : 0);
+      this.peerEngine2d.setPeekEdge(this.currentPeekEdge);
+      this.peerEngine2d.setPeekPreview(this.currentPeekPreview);
     }
 
     if (this.peerEngine3d) {
@@ -649,6 +709,10 @@ export class CoWorkDeskController {
       this.peerEngine3d.setTailKeyConfig(tailMode, tailIds);
       this.peerEngine3d.setPrivacyMode(this.peerPrivacy);
       this.peerEngine3d.setFpsCap(this.localFpsCap);
+      const peeking = this.currentPeekEdge !== 'none' || this.currentPeekPreview !== 'none';
+      this.peerEngine3d.setPeekVerticalOffset(peeking ? -0.46 : 0);
+      this.peerEngine3d.setPeekEdge(this.currentPeekEdge);
+      this.peerEngine3d.setPeekPreview(this.currentPeekPreview);
       this.peerEngine3d.resize();
     }
   }

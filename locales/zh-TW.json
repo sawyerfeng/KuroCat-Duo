@@ -232,6 +232,10 @@
     "btn_send": "發送",
     "btn_pet_peer": "🐾 摸摸 TA 的貓",
     "btn_wake_peer": "⚡ 戳醒 TA",
+    "btn_highfive": "✋ 舉爪擊掌",
+    "btn_feed_fish": "🐟 餵小魚乾",
+    "btn_feed_coffee": "☕ 乾杯喝水",
+    "btn_celebrate": "🎉 撒花慶祝",
     "btn_pomo_25": "🍅 25m 專注",
     "btn_pomo_5": "☕ 5m 休息",
     "btn_pomo_stop": "停止",
@@ -268,6 +272,19 @@
     "pomo_focus_label": "雙人專注",
     "pomo_break_label": "一起休息",
     "pomo_focus_done": "🎉 雙人專注完成，休息一下吧！",
-    "pomo_break_done": "✨ 休息結束，繼續並肩作戰！"
+    "pomo_break_done": "✨ 休息結束，繼續並肩作戰！",
+    "highfive_wait_bubble": "✋ 舉起小爪等隊友擊掌…",
+    "highfive_offer_bubble": "{name} 舉爪等你擊掌！（點 TA 回應）",
+    "highfive_done_bubble": "🐾 和 {name} 擊掌成功！",
+    "highfive_miss_bubble": "😿 等了6秒沒擊到掌…",
+    "feed_fish_bubble": "🐟 {name} 投餵了一條小魚乾！嚼嚼嚼~",
+    "feed_fish_sent_bubble": "收到你的小魚乾啦！香噴噴~",
+    "feed_coffee_bubble": "☕ {name} 遞來一杯冰美式，記得喝水！",
+    "feed_coffee_sent_bubble": "乾杯！咕嚕咕嚕喝水中~",
+    "celebrate_bubble": "🎉 和 {name} 一起撒花慶祝！！",
+    "celebrate_self_bubble": "🎉 一起撒花慶祝！！",
+    "jealous_self_bubble": "😒 哼，別光摸人家的貓嘛…",
+    "jealous_peer_bubble": "😒 {name} 只顧著摸自己的貓，吃醋了…",
+    "ledger_text": "📊 本次並肩 {time} · 共敲 {keys} 鍵"
   }
 }

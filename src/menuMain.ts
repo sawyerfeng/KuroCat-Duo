@@ -207,6 +207,7 @@ const coworkTsHostAddrEl = document.getElementById('cowork-ts-host-addr') as HTM
 const coworkTsPeersWrapEl = document.getElementById('cowork-ts-peers-wrap') as HTMLDivElement | null;
 const coworkTsPeersListEl = document.getElementById('cowork-ts-peers-list') as HTMLDivElement | null;
 const coworkCustomBubbleEl = document.getElementById('cowork-custom-bubble') as HTMLInputElement | null;
+const coworkLedgerEl = document.getElementById('cowork-session-ledger') as HTMLDivElement | null;
 
 let coworkStatus: CoworkStatusSnapshot = {
   state: 'off',
@@ -218,9 +219,30 @@ let coworkStatus: CoworkStatusSnapshot = {
 };
 let coworkHostInfo: CoworkHostInfo | null = null;
 
+function formatLedgerDuration(totalSec: number): string {
+  const sec = Math.max(0, Math.floor(totalSec));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m`;
+  return `${sec}s`;
+}
+
 function renderCoworkStatus(): void {
   if (!coworkStatusDotEl || !coworkStatusBadgeEl) return;
   coworkStatusDotEl.classList.remove('is-online', 'is-waiting', 'is-error');
+  if (coworkLedgerEl) {
+    const secs = coworkStatus.sessionSeconds ?? 0;
+    const keys = coworkStatus.togetherKeys ?? 0;
+    const showLedger = Boolean(settings.coworkEnabled && (secs > 0 || keys > 0 || coworkStatus.peerConnected));
+    coworkLedgerEl.classList.toggle('hidden', !showLedger);
+    if (showLedger) {
+      coworkLedgerEl.textContent = t('cowork.ledger_text', {
+        time: formatLedgerDuration(secs),
+        keys: keys.toLocaleString(),
+      });
+    }
+  }
   if (!settings.coworkEnabled || coworkStatus.state === 'off') {
     coworkStatusBadgeEl.textContent = t('cowork.status_off');
     return;
@@ -1095,6 +1117,18 @@ async function bootstrap(): Promise<void> {
           break;
         case 'cowork-wake-peer':
           void invoke('cowork_action', { payload: { type: 'interact_peer', action: 'wake' } });
+          break;
+        case 'cowork-highfive':
+          void invoke('cowork_action', { payload: { type: 'interact_peer', action: 'highfive_offer' } });
+          break;
+        case 'cowork-feed-fish':
+          void invoke('cowork_action', { payload: { type: 'interact_peer', action: 'feed_fish' } });
+          break;
+        case 'cowork-feed-coffee':
+          void invoke('cowork_action', { payload: { type: 'interact_peer', action: 'feed_coffee' } });
+          break;
+        case 'cowork-celebrate':
+          void invoke('cowork_action', { payload: { type: 'interact_peer', action: 'celebrate' } });
           break;
         case 'cowork-pomo-focus':
           void invoke('cowork_action', { payload: { type: 'pomo_start', durationSec: 25 * 60 } });

@@ -675,6 +675,10 @@ pub struct CoworkStatusSnapshot {
     pub peer_connected: bool,
     pub peer_name: String,
     pub detail: String,
+    #[serde(default)]
+    pub session_seconds: u64,
+    #[serde(default)]
+    pub together_keys: u64,
 }
 
 pub struct AppState {
@@ -5973,6 +5977,8 @@ pub fn run() {
                 peer_connected: false,
                 peer_name: String::new(),
                 detail: String::new(),
+                session_seconds: 0,
+                together_keys: 0,
             })),
         })
         .setup(move |app| {

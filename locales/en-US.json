@@ -232,6 +232,10 @@
     "btn_send": "Send",
     "btn_pet_peer": "🐾 Pet Partner",
     "btn_wake_peer": "⚡ Nudge Partner",
+    "btn_highfive": "✋ High-Five",
+    "btn_feed_fish": "🐟 Toss Fish",
+    "btn_feed_coffee": "☕ Cheers / Water",
+    "btn_celebrate": "🎉 Confetti!",
     "btn_pomo_25": "🍅 25m Focus",
     "btn_pomo_5": "☕ 5m Break",
     "btn_pomo_stop": "Stop",
@@ -268,6 +272,19 @@
     "pomo_focus_label": "Focus",
     "pomo_break_label": "Break",
     "pomo_focus_done": "🎉 Co-work focus session complete!",
-    "pomo_break_done": "✨ Break over — back to work!"
+    "pomo_break_done": "✨ Break over — back to work!",
+    "highfive_wait_bubble": "✋ Holding paw up for a high-five…",
+    "highfive_offer_bubble": "{name} wants a high-five! (Click to clap)",
+    "highfive_done_bubble": "🐾 High-five with {name}!",
+    "highfive_miss_bubble": "😿 Left hanging for 6 seconds…",
+    "feed_fish_bubble": "🐟 {name} tossed you a dried fish! *nom nom*",
+    "feed_fish_sent_bubble": "Caught your fish treat! *munch*",
+    "feed_coffee_bubble": "☕ {name} sent iced coffee — stay hydrated!",
+    "feed_coffee_sent_bubble": "Cheers! Hydrating right now~",
+    "celebrate_bubble": "🎉 Celebrating with {name}!!",
+    "celebrate_self_bubble": "🎉 Confetti celebration!!",
+    "jealous_self_bubble": "😒 Hey, don't only pet their cat…",
+    "jealous_peer_bubble": "😒 {name} is only petting their own cat…",
+    "ledger_text": "📊 Together {time} · {keys} keys typed"
   }
 }

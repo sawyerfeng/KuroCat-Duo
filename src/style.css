@@ -159,6 +159,12 @@ html.win7-ulw-mode .tail-picker-bar {
   color: #f3fde0;
 }
 
+.desk-stage.cowork-peeking .pet-nameplate {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+}
+
 .pet-nameplate.hidden {
   display: none !important;
 }
@@ -2323,4 +2329,21 @@ html.win7-ulw-mode .scheme-a-menu #collar-row {
 .cowork-ts-peer-btn:hover {
   background: rgba(129, 140, 248, 0.25);
   border-color: rgba(165, 180, 252, 0.7);
+}
+
+.cowork-ledger-bar {
+  margin-top: 6px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: rgba(200, 245, 56, 0.08);
+  border: 1px solid rgba(200, 245, 56, 0.22);
+  color: #d9f3a3;
+  font-size: 10.5px;
+  font-weight: 500;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.cowork-ledger-bar.hidden {
+  display: none !important;
 }

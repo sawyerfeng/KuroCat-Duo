@@ -7,8 +7,31 @@ export type CoworkMode = 'relay' | 'lan_host' | 'lan_join';
 export type CoworkLayout = 'shared' | 'dual';
 export type CoworkRenderMode = '2d' | '3d';
 export type CoworkHeadphoneMode = 'auto' | 'on' | 'off';
-export type CoworkInteractAction = 'pet' | 'boop' | 'poke' | 'chin' | 'wake' | 'wave';
+export type CoworkInteractAction =
+  | 'pet'
+  | 'boop'
+  | 'poke'
+  | 'chin'
+  | 'wake'
+  | 'wave'
+  | 'highfive_offer'
+  | 'highfive_accept'
+  | 'feed_fish'
+  | 'feed_coffee'
+  | 'celebrate'
+  | 'local_petted'
+  | 'sleep_on'
+  | 'sleep_off';
 export type CoWorkGreetKind = 'hiss' | 'cuddle' | 'highfive' | 'sniff';
+export type CoWorkMoodEvent =
+  | CoWorkGreetKind
+  | 'highfive_wait'
+  | 'highfive_miss'
+  | 'feed_fish'
+  | 'feed_coffee'
+  | 'celebrate'
+  | 'glare_jealous'
+  | 'peek_watch';
 
 const COWORK_GREET_KINDS: readonly CoWorkGreetKind[] = ['hiss', 'cuddle', 'highfive', 'sniff'];
 
@@ -79,6 +102,8 @@ export interface CoworkStatusSnapshot {
   peerConnected: boolean;
   peerName: string;
   detail: string;
+  sessionSeconds?: number;
+  togetherKeys?: number;
 }
 
 export interface CoworkConnectionConfig {

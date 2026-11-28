@@ -232,6 +232,10 @@
     "btn_send": "送信",
     "btn_pet_peer": "🐾 相手の猫をなでる",
     "btn_wake_peer": "⚡ 相手を起こす",
+    "btn_highfive": "✋ ハイタッチ",
+    "btn_feed_fish": "🐟 にぼしを投げる",
+    "btn_feed_coffee": "☕ 乾杯・水分補給",
+    "btn_celebrate": "🎉 紙吹雪でお祝い",
     "btn_pomo_25": "🍅 25分 集中",
     "btn_pomo_5": "☕ 5分 休憩",
     "btn_pomo_stop": "停止",
@@ -268,6 +272,19 @@
     "pomo_focus_label": "集中",
     "pomo_break_label": "休憩",
     "pomo_focus_done": "🎉 一緒に集中タイム完了！お疲れさま！",
-    "pomo_break_done": "✨ 休憩終了、また一緒に頑張ろう！"
+    "pomo_break_done": "✨ 休憩終了、また一緒に頑張ろう！",
+    "highfive_wait_bubble": "✋ ハイタッチ待ち中…",
+    "highfive_offer_bubble": "{name} がハイタッチ待ち！（クリックで応答）",
+    "highfive_done_bubble": "🐾 {name} とハイタッチ成功！",
+    "highfive_miss_bubble": "😿 6秒待ったけど空振り…",
+    "feed_fish_bubble": "🐟 {name} からにぼしの差し入れ！もぐもぐ〜",
+    "feed_fish_sent_bubble": "にぼしキャッチ！おいしい〜",
+    "feed_coffee_bubble": "☕ {name} と乾杯！お水も飲んでね！",
+    "feed_coffee_sent_bubble": "乾杯！ごくごく水分補給〜",
+    "celebrate_bubble": "🎉 {name} と紙吹雪でお祝い！！",
+    "celebrate_self_bubble": "🎉 紙吹雪でお祝い！！",
+    "jealous_self_bubble": "😒 他の猫ばっかりなでないでよ…",
+    "jealous_peer_bubble": "😒 {name} が自分の猫ばかりなでてる…",
+    "ledger_text": "📊 今日の相棒時間 {time} ・ 合計 {keys} 打鍵"
   }
 }

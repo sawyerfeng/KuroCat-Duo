@@ -232,6 +232,10 @@
     "btn_send": "전송",
     "btn_pet_peer": "🐾 상대 고양이 쓰다듬기",
     "btn_wake_peer": "⚡ 상대 깨우기",
+    "btn_highfive": "✋ 하이파이브",
+    "btn_feed_fish": "🐟 멸치 간식 주기",
+    "btn_feed_coffee": "☕ 커피 짠·물 마시기",
+    "btn_celebrate": "🎉 꽃가루 축하",
     "btn_pomo_25": "🍅 25분 집중",
     "btn_pomo_5": "☕ 5분 휴식",
     "btn_pomo_stop": "중지",
@@ -268,6 +272,19 @@
     "pomo_focus_label": "집중",
     "pomo_break_label": "휴식",
     "pomo_focus_done": "🎉 함께 집중 완료! 잠시 쉬어요!",
-    "pomo_break_done": "✨ 휴식 끝! 다시 함께 달려요!"
+    "pomo_break_done": "✨ 휴식 끝! 다시 함께 달려요!",
+    "highfive_wait_bubble": "✋ 하이파이브 기다리는 중…",
+    "highfive_offer_bubble": "{name} 님이 하이파이브 대기 중! (클릭해 응답)",
+    "highfive_done_bubble": "🐾 {name} 님과 하이파이브 성공!",
+    "highfive_miss_bubble": "😿 6초 동안 손만 들고 있었어…",
+    "feed_fish_bubble": "🐟 {name} 님이 멸치 간식을 던져줬어요! 냠냠~",
+    "feed_fish_sent_bubble": "간식 캐치! 맛있게 냠냠~",
+    "feed_coffee_bubble": "☕ {name} 님과 커피 짠! 물도 한 잔 해요!",
+    "feed_coffee_sent_bubble": "짠! 시원하게 수분 보충~",
+    "celebrate_bubble": "🎉 {name} 님과 꽃가루 파티!!",
+    "celebrate_self_bubble": "🎉 꽃가루 축하 파티!!",
+    "jealous_self_bubble": "😒 칫, 남의 고양이만 예뻐하기야…",
+    "jealous_peer_bubble": "😒 {name} 님이 자기 고양이만 쓰다듬어…",
+    "ledger_text": "📊 함께한 시간 {time} · 총 {keys} 타"
   }
 }

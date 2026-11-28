@@ -66,14 +66,17 @@ interface Popup3D {
   side: -1 | 1;
 }
 
+type Fx3DKind = 'bang' | 'dust' | 'z' | 'heart' | 'sparkle' | 'sneeze' | 'fish' | 'coffee' | 'confetti' | 'note';
+
 interface Fx3D {
   sprite: THREE.Sprite;
-  kind: 'bang' | 'dust' | 'z' | 'heart' | 'sparkle' | 'sneeze';
+  kind: Fx3DKind;
   vel: THREE.Vector3;
   t0: number;
   dur: number;
   size: number;
   baseX: number;
+  gravity?: number;
 }
 
 interface IdleAct3D {
@@ -227,7 +230,7 @@ function getPopupTexture(text: string): { tex: THREE.CanvasTexture; aspect: numb
   return entry;
 }
 
-function getFxTexture(kind: 'z' | 'anger' | 'bang' | 'dust' | 'heart' | 'sparkle' | 'sneeze'): THREE.CanvasTexture {
+function getFxTexture(kind: 'anger' | Fx3DKind): THREE.CanvasTexture {
   const key = `fx:${kind}`;
   const hit = spriteTexCache.get(key);
   if (hit) return hit.tex;
@@ -317,6 +320,59 @@ function getFxTexture(kind: 'z' | 'anger' | 'bang' | 'dust' | 'heart' | 'sparkle
     g.strokeStyle = '#fbfaf3';
     g.lineWidth = 10;
     g.stroke();
+  } else if (kind === 'fish') {
+    g.fillStyle = '#f5b841';
+    g.strokeStyle = '#241f1c';
+    g.lineWidth = 8;
+    g.lineJoin = 'round';
+    g.beginPath();
+    g.ellipse(72, 64, 38, 22, 0, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    g.beginPath();
+    g.moveTo(38, 64);
+    g.lineTo(14, 40);
+    g.lineTo(14, 88);
+    g.closePath();
+    g.fill();
+    g.stroke();
+    g.fillStyle = '#241f1c';
+    g.beginPath();
+    g.arc(90, 58, 5.5, 0, Math.PI * 2);
+    g.fill();
+  } else if (kind === 'coffee') {
+    g.fillStyle = '#b47b4e';
+    g.strokeStyle = '#241f1c';
+    g.lineWidth = 7;
+    g.beginPath();
+    g.moveTo(34, 42);
+    g.lineTo(94, 42);
+    g.lineTo(84, 108);
+    g.lineTo(44, 108);
+    g.closePath();
+    g.fill();
+    g.stroke();
+    g.fillStyle = '#fbfaf3';
+    g.fillRect(28, 30, 72, 16);
+    g.strokeRect(28, 30, 72, 16);
+    g.strokeStyle = '#38bdf8';
+    g.lineWidth = 9;
+    g.beginPath();
+    g.moveTo(68, 30);
+    g.lineTo(80, 8);
+    g.stroke();
+  } else if (kind === 'confetti') {
+    g.fillStyle = '#ffffff';
+    g.fillRect(28, 42, 72, 44);
+  } else if (kind === 'note') {
+    g.font = '800 84px "Segoe UI", system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.lineWidth = 14;
+    g.strokeStyle = '#181a20';
+    g.strokeText('♪', 64, 68);
+    g.fillStyle = '#c8f538';
+    g.fillText('♪', 64, 68);
   } else {
     g.beginPath();
     g.arc(64, 64, 44, 0, Math.PI * 2);
@@ -910,12 +966,26 @@ export class KuroCatEngine3D {
   private idleAct: IdleAct3D | null = null;
   private nextIdleAct = 4.5;
   private coworkGreet: {
-    kind: 'hiss' | 'cuddle' | 'highfive' | 'sniff';
+    kind:
+      | 'hiss'
+      | 'cuddle'
+      | 'highfive'
+      | 'sniff'
+      | 'highfive_wait'
+      | 'highfive_miss'
+      | 'feed_fish'
+      | 'feed_coffee'
+      | 'celebrate'
+      | 'glare_jealous'
+      | 'peek_watch';
     t0: number;
     dur: number;
     side: -1 | 1;
     fxStage: number;
   } | null = null;
+  private peekVerticalOffset = 0;
+  private comboHeat = 0;
+  private nextComboFxAt = 0;
 
   // Rich idle vignettes + interactive states (3D parity with 2D!)
   private dozeLidClose = 0;
@@ -2339,6 +2409,7 @@ export class KuroCatEngine3D {
       this.petting ||
       this.idleAct !== null ||
       this.coworkGreet !== null ||
+      this.comboHeat > 0.1 ||
       this.scruffAmt > 0.02 ||
       (this.peekAmt > 0.01 && this.peekAmt < 0.99) ||
       Math.abs(this.sPeek.v) > 0.02 ||
@@ -2725,15 +2796,60 @@ export class KuroCatEngine3D {
     this.wakeRendering();
   }
 
-  /** Plays a synchronized 3D room-join duo greeting animation facing toward the partner (`side = +1` right, `-1` left). */
-  public triggerCoWorkGreet(kind: 'hiss' | 'cuddle' | 'highfive' | 'sniff', towardSide: -1 | 1): void {
+  public setPeekVerticalOffset(worldYOffset: number): void {
+    const next = clamp(worldYOffset, -0.9, 0.9);
+    if (Math.abs(this.peekVerticalOffset - next) < 0.005) return;
+    this.peekVerticalOffset = next;
+    this.wakeRendering();
+  }
+
+  public setComboHeat(heat: number): void {
+    this.comboHeat = clamp(heat, 0, 1);
+    if (this.comboHeat > 0.1) this.wakeRendering();
+  }
+
+  public isAsleep(): boolean {
+    return this.asleep;
+  }
+
+  /** Plays a synchronized 3D room-join / co-work duo animation facing toward the partner (`side = +1` right, `-1` left). */
+  public triggerCoWorkGreet(
+    kind:
+      | 'hiss'
+      | 'cuddle'
+      | 'highfive'
+      | 'sniff'
+      | 'highfive_wait'
+      | 'highfive_miss'
+      | 'feed_fish'
+      | 'feed_coffee'
+      | 'celebrate'
+      | 'glare_jealous'
+      | 'peek_watch',
+    towardSide: -1 | 1,
+  ): void {
     this.wake('gentle');
     this.wakeAt = -100;
     this.idleAct = null;
     this.isCross = false;
     this.annoy = 0;
     this.curiousUntil = -100;
-    const dur = kind === 'cuddle' ? 2.8 : kind === 'sniff' ? 2.6 : 2.4;
+    const dur =
+      kind === 'highfive_wait'
+        ? 6.0
+        : kind === 'highfive_miss'
+          ? 1.6
+          : kind === 'celebrate'
+            ? 3.0
+            : kind === 'cuddle'
+              ? 2.8
+              : kind === 'sniff'
+                ? 2.6
+                : kind === 'glare_jealous'
+                  ? 1.9
+                  : kind === 'peek_watch'
+                    ? 2.2
+                    : 2.4;
     this.coworkGreet = { kind, t0: this.elapsed, dur, side: towardSide, fxStage: 0 };
 
     if (kind === 'hiss') {
@@ -2746,12 +2862,25 @@ export class KuroCatEngine3D {
       this.petUntil = Math.max(this.petUntil, this.elapsed + dur - 0.2);
       this.petX = towardSide * 0.8;
       this.sSquash.kick(0.24);
-    } else if (kind === 'highfive') {
+    } else if (kind === 'highfive' || kind === 'celebrate') {
       this.petting = true;
       this.petUntil = Math.max(this.petUntil, this.elapsed + dur - 0.3);
-      this.sSquash.kick(0.30);
-    } else if (kind === 'sniff') {
-      this.curiousUntil = this.elapsed + 2.0;
+      this.sSquash.kick(0.32);
+    } else if (kind === 'highfive_wait' || kind === 'sniff' || kind === 'peek_watch') {
+      this.curiousUntil = this.elapsed + Math.min(dur, 2.8);
+    } else if (kind === 'feed_fish' || kind === 'feed_coffee') {
+      this.curiousUntil = this.elapsed + 1.1;
+      this.spawnFx(
+        kind === 'feed_fish' ? 'fish' : 'coffee',
+        new THREE.Vector3(this.homePos.x + towardSide * 1.45, 1.55, this.homePos.z + 0.56),
+        new THREE.Vector3(-towardSide * 1.45, 0.72, 0.04),
+        0.34,
+        1.0,
+        undefined,
+        2.15,
+      );
+    } else if (kind === 'highfive_miss') {
+      this.sSquash.kick(0.20);
     }
     this.wakeRendering();
   }
@@ -3428,14 +3557,17 @@ export class KuroCatEngine3D {
   }
 
   private spawnFx(
-    kind: 'bang' | 'dust' | 'z' | 'heart' | 'sparkle' | 'sneeze',
+    kind: Fx3DKind,
     pos: THREE.Vector3,
     vel: THREE.Vector3,
     size: number,
     dur: number,
+    tintHex?: string,
+    gravity?: number,
   ): void {
     const mat = new THREE.SpriteMaterial({
       map: getFxTexture(kind),
+      color: tintHex ? new THREE.Color(tintHex) : 0xffffff,
       transparent: true,
       depthTest: false,
     });
@@ -3444,7 +3576,7 @@ export class KuroCatEngine3D {
     sprite.scale.set(size, size, 1);
     sprite.renderOrder = 44;
     this.scene.add(sprite);
-    this.fxList.push({ sprite, kind, vel, t0: this.elapsed, dur, size, baseX: pos.x });
+    this.fxList.push({ sprite, kind, vel, t0: this.elapsed, dur, size, baseX: pos.x, gravity });
   }
 
   private spawnSlamFx(): void {
@@ -3926,8 +4058,96 @@ export class KuroCatEngine3D {
               0.70,
             );
           }
+        } else if (g.kind === 'highfive_wait') {
+          greetShift = g.side * 0.22 * Math.min(1, gu * 6);
+          greetYaw = g.side * 0.30;
+          greetRoll = -g.side * 0.10 + Math.sin(gu * Math.PI * 10) * 0.04;
+          greetGazeX = g.side * 0.85;
+        } else if (g.kind === 'highfive_miss') {
+          greetShift = -g.side * 0.10 * env;
+          greetPitch = 0.14 * env;
+          greetRoll = g.side * 0.12 * env;
+          greetGazeX = 0;
+          if (g.fxStage === 0 && gu >= 0.22) {
+            g.fxStage = 1;
+            this.spawnFx(
+              'dust',
+              new THREE.Vector3(this.homePos.x + g.side * 0.36, 1.25, this.homePos.z + 0.45),
+              new THREE.Vector3(g.side * 0.25, 0.14, 0.05),
+              0.18,
+              0.62,
+            );
+          }
+        } else if (g.kind === 'feed_fish' || g.kind === 'feed_coffee') {
+          if (gu < 0.44) {
+            greetShift = g.side * 0.22 * Math.sin((gu / 0.44) * Math.PI);
+            greetYaw = g.side * 0.36 * (1 - gu / 0.44);
+            greetGazeX = g.side * (0.95 - (gu / 0.44) * 0.65);
+          } else {
+            this.petting = true;
+            this.petUntil = Math.max(this.petUntil, t + 0.2);
+            greetRoll = Math.sin((gu - 0.44) * Math.PI * 8) * 0.11;
+            if (g.fxStage === 0) {
+              g.fxStage = 1;
+              this.sSquash.kick(0.34);
+              for (let k = 0; k < 3; k++) {
+                this.spawnFx(
+                  g.kind === 'feed_fish' ? 'heart' : 'sparkle',
+                  new THREE.Vector3(this.homePos.x + (k - 1) * 0.28, 1.54, this.homePos.z + 0.42),
+                  new THREE.Vector3((k - 1) * 0.14, 0.44, 0.04),
+                  0.22,
+                  1.05,
+                );
+              }
+            }
+          }
+        } else if (g.kind === 'celebrate') {
+          greetShift = g.side * 0.20 * env;
+          greetRoll = Math.sin(gu * Math.PI * 8) * 0.16 * env;
+          greetGazeX = g.side * 0.6;
+          if ((g.fxStage === 0 && gu >= 0.05) || (g.fxStage === 1 && gu >= 0.38)) {
+            g.fxStage += 1;
+            this.sSquash.kick(0.36);
+            const palette = ['#c8f538', '#ff6b9d', '#38bdf8', '#fbbf24', '#a855f7'];
+            for (let k = 0; k < 8; k++) {
+              const ang = -Math.PI * 0.8 + (k / 7) * Math.PI * 0.6;
+              this.spawnFx(
+                'confetti',
+                new THREE.Vector3(this.homePos.x + g.side * 0.32, 1.65, this.homePos.z + 0.45),
+                new THREE.Vector3(Math.cos(ang) * 0.85, 0.95 + Math.random() * 0.45, 0.15),
+                0.15,
+                1.45,
+                palette[k % palette.length],
+                1.8,
+              );
+            }
+          }
+        } else if (g.kind === 'glare_jealous') {
+          greetShift = -g.side * 0.12 * env;
+          greetYaw = g.side * 0.32 * env;
+          greetRoll = -g.side * 0.12 * env;
+          greetGazeX = g.side * 0.96;
+        } else if (g.kind === 'peek_watch') {
+          greetShift = g.side * 0.24 * env;
+          greetYaw = g.side * 0.38 * env;
+          greetRoll = g.side * 0.15 * env;
+          greetGazeX = g.side * 0.92;
         }
       }
+    }
+
+    // Dual-typing Combo Fire sparks & rhythm notes when BOTH cats type fast!
+    if (this.comboHeat > 0.22 && !this.privacyMode && !peekWanted && t >= this.nextComboFxAt) {
+      this.nextComboFxAt = t + (0.48 - this.comboHeat * 0.22);
+      const colors = ['#c8f538', '#38bdf8', '#fbbf24', '#ff7b3b'];
+      this.spawnFx(
+        Math.random() < 0.55 ? 'note' : 'sparkle',
+        new THREE.Vector3(this.homePos.x + (Math.random() - 0.5) * 0.8, 0.42, this.homePos.z + 0.95),
+        new THREE.Vector3((Math.random() - 0.5) * 0.25, 0.62, 0.04),
+        0.20 + this.comboHeat * 0.06,
+        0.82,
+        colors[Math.floor(Math.random() * colors.length)],
+      );
     }
 
     let targetShift = 0;
@@ -3979,7 +4199,7 @@ export class KuroCatEngine3D {
 
     const peekEdgeSign = this.peekVisualEdge === 'left' ? -1 : 1;
     const peekInwardDir = -peekEdgeSign;
-    const peekHeadY = this.camAnchor.y + 0.08;
+    const peekHeadY = this.camAnchor.y + 0.08 + this.peekVerticalOffset;
     const peekZPlane = this.homePos.z + 0.35;
 
     if (peek > 0.004) {
@@ -4429,7 +4649,10 @@ export class KuroCatEngine3D {
         !activeForKey &&
         this.coworkGreet !== null &&
         !this.privacyMode &&
-        (this.coworkGreet.kind === 'highfive' || this.coworkGreet.kind === 'hiss') &&
+        (this.coworkGreet.kind === 'highfive' ||
+          this.coworkGreet.kind === 'highfive_wait' ||
+          this.coworkGreet.kind === 'celebrate' ||
+          this.coworkGreet.kind === 'hiss') &&
         ((this.coworkGreet.side > 0 && !isLeft) || (this.coworkGreet.side < 0 && isLeft));
       const activeForStretch = !activeForScruff && !activeForPeek && !activeForKey && !activeForMouse && !activeForGreet && this.stretchAmt > 0.10;
       const activeForKnead = !activeForScruff && !activeForPeek && !activeForKey && !activeForMouse && !activeForGreet && this.kneadAmt > 0.10;
@@ -4511,6 +4734,21 @@ export class KuroCatEngine3D {
             this.homePos.x + g.side * (0.34 + reach * 0.50 + clapPop),
             0.35 + reach * 0.72,
             this.homePos.z + 0.54 + reach * 0.10,
+          );
+        } else if (g.kind === 'highfive_wait') {
+          const wave = Math.sin(gu * Math.PI * 14) * 0.06;
+          const lift = Math.min(1, gu * 8);
+          this.tmpV1.set(
+            this.homePos.x + g.side * (0.34 + lift * 0.44) + wave * 0.4,
+            0.35 + lift * 0.74 + wave,
+            this.homePos.z + 0.58,
+          );
+        } else if (g.kind === 'celebrate') {
+          const cheer = Math.abs(Math.sin(gu * Math.PI * 6));
+          this.tmpV1.set(
+            this.homePos.x + g.side * (0.42 + cheer * 0.20),
+            0.76 + cheer * 0.36,
+            this.homePos.z + 0.56,
           );
         } else {
           // Defensive hiss paw swipe toward center!
@@ -4731,6 +4969,19 @@ export class KuroCatEngine3D {
         const sc = fx.size * (0.55 + 0.65 * smoothstep(0, 0.4, u));
         fx.sprite.scale.set(sc, sc, 1);
         fx.sprite.material.opacity = 1 - smoothstep(0.35, 1, u);
+      } else if (fx.kind === 'fish' || fx.kind === 'coffee') {
+        if (fx.gravity) fx.vel.y -= fx.gravity * dt;
+        fx.sprite.material.rotation += dt * (fx.kind === 'fish' ? 3.2 : 1.4);
+        fx.sprite.material.opacity = u < 0.82 ? 1 : Math.max(0, (1 - u) / 0.18);
+      } else if (fx.kind === 'confetti') {
+        if (fx.gravity) fx.vel.y -= fx.gravity * dt;
+        fx.sprite.material.rotation += dt * 7.5;
+        fx.sprite.material.opacity = Math.max(0, 1 - smoothstep(0.65, 1, u));
+      } else if (fx.kind === 'note') {
+        const pop = Math.sin(u * Math.PI);
+        fx.sprite.position.x = fx.baseX + Math.sin(u * 8) * 0.08;
+        fx.sprite.scale.setScalar(fx.size * (0.6 + 0.5 * pop));
+        fx.sprite.material.opacity = pop;
       } else {
         fx.vel.multiplyScalar(1 - approach(3.2, dt));
         const sc = fx.size * (0.8 + 0.9 * u);
