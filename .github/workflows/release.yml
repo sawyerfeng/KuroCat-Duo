@@ -53,7 +53,8 @@ jobs:
       - name: Rename Windows installer asset
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF_NAME -match '^v') { $env:GITHUB_REF_NAME } else { 'latest' }
+          $inputTag = '${{ inputs.release_tag }}'
+          $tag = if ($inputTag -match '^v') { $inputTag } elseif ($env:GITHUB_REF_NAME -match '^v') { $env:GITHUB_REF_NAME } else { "v$((Get-Content package.json | ConvertFrom-Json).version)" }
           $ver = $tag.TrimStart('v')
           $nsis = Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
           if ($nsis) {
@@ -68,9 +69,10 @@ jobs:
             KuroCat-*-x64-setup.exe
 
       - name: Publish Windows assets to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || startsWith(inputs.release_tag, 'v')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
           draft: true
           files: |
             KuroCat-*-x64-setup.exe
@@ -149,9 +151,10 @@ jobs:
             KuroCat-*-macos-universal.app.tar.gz
 
       - name: Publish macOS assets to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || startsWith(inputs.release_tag, 'v')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
           draft: true
           files: |
             KuroCat-*-macos-universal.dmg
@@ -263,9 +266,10 @@ jobs:
             KuroCat-*-linux-${{ matrix.arch }}.AppImage
 
       - name: Publish Linux assets to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || startsWith(inputs.release_tag, 'v')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
           draft: true
           files: |
             KuroCat-*-linux-${{ matrix.arch }}.deb
@@ -275,14 +279,15 @@ jobs:
     needs: [build-windows, build-macos, build-linux]
     if: >-
       always() &&
-      startsWith(github.ref, 'refs/tags/v') &&
+      (startsWith(github.ref, 'refs/tags/v') || startsWith(inputs.release_tag, 'v')) &&
       (needs.build-windows.result == 'success' || needs.build-macos.result == 'success' || needs.build-linux.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - name: Publish GitHub Release (enables in-app auto-updater)
         uses: softprops/action-gh-release@v2
         with:
-          name: "KuroCat Duo ${{ github.ref_name }}"
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          name: "KuroCat Duo ${{ inputs.release_tag || github.ref_name }}"
           draft: false
           make_latest: true
           generate_release_notes: true
