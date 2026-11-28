@@ -4879,9 +4879,19 @@ fn start_hit_test_loop(
             } else {
                 (false, false)
             };
-            // While click-through is locked (and Alt is not held), suppress petting hover so users
-            // aren't misled by squinting eyes when the cat is intentionally click-through.
-            let over_cat = if effective_locked { false } else { raw_over_cat };
+            #[cfg(windows)]
+            let yielded_below = yielded_notopmost;
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            let yielded_below = unix_yielded_rdp;
+            #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+            let yielded_below = false;
+            // While click-through is locked (and Alt is not held), dragging, or yielded below a
+            // fullscreen/RDP window, suppress petting hover so users aren't ghost-triggered.
+            let over_cat = if effective_locked || is_drag || yielded_below {
+                false
+            } else {
+                raw_over_cat
+            };
 
             #[cfg(windows)]
             if is_win7_ulw {

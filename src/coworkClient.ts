@@ -21,6 +21,8 @@ export type CoworkInteractAction =
   | 'feed_fish'
   | 'feed_coffee'
   | 'celebrate'
+  | 'cuddle'
+  | 'heart'
   | 'local_petted'
   | 'sleep_on'
   | 'sleep_off';
@@ -32,6 +34,7 @@ export type CoWorkMoodEvent =
   | 'feed_fish'
   | 'feed_coffee'
   | 'celebrate'
+  | 'heart'
   | 'glare_jealous'
   | 'peek_watch';
 

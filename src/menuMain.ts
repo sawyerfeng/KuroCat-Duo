@@ -157,7 +157,7 @@ let catList: CatSkinConfig[] = [...DEFAULT_BUILTIN_CATS];
 let resolvedBackendLocale: string | null = null;
 let sliderDragging = false;
 let opacitySliderDragging = false;
-let currentAppVersion = '1.0.2';
+let currentAppVersion = '1.0.3';
 let cachedUpdateInfo: UpdateInfo | null = null;
 let updateBusy = false;
 let activeTab: MenuTabId = 'appearance';
@@ -1119,6 +1119,12 @@ async function bootstrap(): Promise<void> {
         case 'cowork-wake-peer':
           void invoke('cowork_action', { payload: { type: 'interact_peer', action: 'wake' } });
           break;
+        case 'cowork-cuddle':
+          void invoke('cowork_action', { payload: { type: 'interact_peer', action: 'cuddle' } });
+          break;
+        case 'cowork-heart':
+          void invoke('cowork_action', { payload: { type: 'interact_peer', action: 'heart' } });
+          break;
         case 'cowork-highfive':
           void invoke('cowork_action', { payload: { type: 'interact_peer', action: 'highfive_offer' } });
           break;
@@ -1137,6 +1143,25 @@ async function bootstrap(): Promise<void> {
         case 'cowork-pomo-break':
           void invoke('cowork_action', { payload: { type: 'pomo_break', durationSec: 5 * 60 } });
           break;
+        case 'cowork-pomo-custom-focus':
+        case 'cowork-pomo-custom-break': {
+          const minEl = document.getElementById('cowork-pomo-minutes') as HTMLInputElement | null;
+          const rawMin = Number(minEl?.value ?? 25);
+          const clampedMin = Number.isFinite(rawMin)
+            ? Math.max(1, Math.min(180, Math.round(rawMin)))
+            : 25;
+          if (minEl) minEl.value = String(clampedMin);
+          try {
+            localStorage.setItem('kurocatduo-pomo-custom-min', String(clampedMin));
+          } catch {
+            // ignore
+          }
+          const isBreak = target.dataset.action === 'cowork-pomo-custom-break';
+          void invoke('cowork_action', {
+            payload: { type: isBreak ? 'pomo_break' : 'pomo_start', durationSec: clampedMin * 60 },
+          });
+          break;
+        }
         case 'cowork-pomo-stop':
           void invoke('cowork_action', { payload: { type: 'pomo_stop' } });
           break;
@@ -1335,6 +1360,36 @@ async function bootstrap(): Promise<void> {
       void invoke('cowork_action', { payload: { type: 'send_bubble', text } });
     }
   });
+
+  const coworkPomoMinutesEl = document.getElementById('cowork-pomo-minutes') as HTMLInputElement | null;
+  if (coworkPomoMinutesEl) {
+    try {
+      const savedMin = Number(localStorage.getItem('kurocatduo-pomo-custom-min'));
+      if (Number.isFinite(savedMin) && savedMin >= 1 && savedMin <= 180) {
+        coworkPomoMinutesEl.value = String(Math.round(savedMin));
+      }
+    } catch {
+      // ignore
+    }
+    coworkPomoMinutesEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const rawMin = Number(coworkPomoMinutesEl.value);
+        const clampedMin = Number.isFinite(rawMin)
+          ? Math.max(1, Math.min(180, Math.round(rawMin)))
+          : 25;
+        coworkPomoMinutesEl.value = String(clampedMin);
+        try {
+          localStorage.setItem('kurocatduo-pomo-custom-min', String(clampedMin));
+        } catch {
+          // ignore
+        }
+        void invoke('cowork_action', {
+          payload: { type: 'pomo_start', durationSec: clampedMin * 60 },
+        });
+      }
+    });
+  }
 
   if (!inTauri) return;
 

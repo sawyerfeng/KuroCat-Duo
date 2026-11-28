@@ -455,6 +455,8 @@
             <div class="cowork-quick-grid">
               <button class="sub-action-btn" data-action="cowork-pet-peer" type="button" data-i18n="cowork.btn_pet_peer">🐾 摸摸 TA 的猫</button>
               <button class="sub-action-btn" data-action="cowork-wake-peer" type="button" data-i18n="cowork.btn_wake_peer">⚡ 戳醒 TA</button>
+              <button class="sub-action-btn" data-action="cowork-cuddle" type="button" data-i18n="cowork.btn_cuddle">💕 贴贴蹭蹭</button>
+              <button class="sub-action-btn" data-action="cowork-heart" type="button" data-i18n="cowork.btn_heart">🫶 发射比心</button>
               <button class="sub-action-btn" data-action="cowork-highfive" type="button" data-i18n="cowork.btn_highfive">✋ 举爪击掌</button>
               <button class="sub-action-btn" data-action="cowork-celebrate" type="button" data-i18n="cowork.btn_celebrate">🎉 撒花庆祝</button>
               <button class="sub-action-btn" data-action="cowork-feed-fish" type="button" data-i18n="cowork.btn_feed_fish">🐟 喂小鱼干</button>
@@ -465,6 +467,22 @@
               <button class="sub-action-btn" data-action="cowork-pomo-focus" type="button" data-i18n="cowork.btn_pomo_25">🍅 25m 专注</button>
               <button class="sub-action-btn" data-action="cowork-pomo-break" type="button" data-i18n="cowork.btn_pomo_5">☕ 5m 休息</button>
               <button class="sub-action-btn" data-action="cowork-pomo-stop" type="button" data-i18n="cowork.btn_pomo_stop">停止</button>
+            </div>
+            <div class="cowork-pomo-custom-row">
+              <input
+                type="number"
+                id="cowork-pomo-minutes"
+                class="cowork-input cowork-pomo-min-input"
+                min="1"
+                max="180"
+                step="1"
+                value="25"
+                data-i18n-placeholder="cowork.pomo_custom_placeholder"
+                placeholder="分钟"
+              />
+              <span class="cowork-pomo-unit" data-i18n="cowork.pomo_min_unit">分钟</span>
+              <button class="cowork-mini-btn accent" data-action="cowork-pomo-custom-focus" type="button" data-i18n="cowork.btn_pomo_custom_focus">🍅 专注</button>
+              <button class="cowork-mini-btn" data-action="cowork-pomo-custom-break" type="button" data-i18n="cowork.btn_pomo_custom_break">☕ 休息</button>
             </div>
 
             <div class="card-divider"></div>
@@ -660,7 +678,7 @@
       <!-- Fixed Bottom Footer -->
       <div class="tab-footer">
         <button class="footer-btn" data-action="check-update" id="btn-check-update" type="button">
-          <span id="update-hint">检查更新 v1.0.2</span>
+          <span id="update-hint">检查更新 v1.0.3</span>
         </button>
         <button class="footer-btn danger" data-action="quit" data-i18n="menu.quit" type="button">退出</button>
       </div>

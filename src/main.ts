@@ -143,7 +143,7 @@ function saveDismissedVersion(version: string): void {
   }
 }
 
-let appVersion = '1.0.2';
+let appVersion = '1.0.3';
 let latestUpdateInfo: UpdateInfo | null = null;
 let updateBusy = false;
 let dismissedVersion: string | null = loadDismissedVersion();
@@ -309,9 +309,21 @@ function applyLocalHeadphonesOnly(): void {
   engine3d?.setHeadphones(wear);
 }
 
+const JEALOUS_SELF_COOLDOWN_MS = 60_000;
+const JEALOUS_PEER_SEND_COOLDOWN_MS = 60_000;
+const JEALOUS_PEER_RECV_COOLDOWN_MS = 60_000;
+const PEER_INTERACT_PET_BUBBLE_COOLDOWN_MS = 20_000;
+const PEER_INTERACT_ACTION_BUBBLE_COOLDOWN_MS = 8_000;
+const PEER_REJOIN_SILENT_MS = 45_000;
+
 let localHighFiveOfferTimer: number | null = null;
 let lastJealousSelfAt = 0;
 let lastJealousPeerAt = 0;
+let lastJealousPeerRecvAt = 0;
+let lastPeerPetBubbleAt = 0;
+const lastPeerActionBubbleAt = new Map<string, number>();
+let lastPeerLeftId = '';
+let lastPeerLeftAt = 0;
 let lastSleepWatchAt = 0;
 let coworkTogetherSeconds = 0;
 let coworkTogetherKeys = 0;
@@ -400,12 +412,56 @@ function triggerHighFiveOfferOrAccept(): void {
   }, 6000);
 }
 
+function triggerBothCuddle(bubbleText?: string): void {
+  getLocalActiveEngine().triggerCoWorkGreet('cuddle', 1);
+  if (isDualStageActive()) {
+    coworkDesk.triggerPeerMood('cuddle');
+  }
+  if (settings.soundEnabled) {
+    catAudio.setPurrIntensity(0.78, 'normal');
+    window.setTimeout(() => catAudio.setPurrIntensity(0), 2000);
+  }
+  if (bubbleText) {
+    agentCompanion.handleEvent({
+      kind: 'bubble',
+      text: bubbleText,
+      ttlMs: 3600,
+    });
+  }
+}
+
+function triggerBothHeart(bubbleText?: string): void {
+  getLocalActiveEngine().triggerCoWorkGreet('heart', 1);
+  if (isDualStageActive()) {
+    coworkDesk.triggerPeerMood('heart');
+  }
+  if (settings.soundEnabled) {
+    catAudio.setPurrIntensity(0.65, 'normal');
+    window.setTimeout(() => catAudio.setPurrIntensity(0), 1600);
+  }
+  if (bubbleText) {
+    agentCompanion.handleEvent({
+      kind: 'bubble',
+      text: bubbleText,
+      ttlMs: 3600,
+    });
+  }
+}
+
 function performLocalPeerInteract(action: CoworkInteractAction, fromDockOrMenu = false): void {
   if (action === 'highfive_offer' || action === 'highfive_accept') {
     triggerHighFiveOfferOrAccept();
     return;
   }
   coworkClient.sendInteract(action);
+  if (action === 'cuddle') {
+    triggerBothCuddle(t('cowork.cuddle_self_bubble'));
+    return;
+  }
+  if (action === 'heart') {
+    triggerBothHeart(t('cowork.heart_self_bubble'));
+    return;
+  }
   if (action === 'feed_fish') {
     coworkDesk.triggerPeerMood('feed_fish');
     coworkDesk.showPeerBubble({
@@ -427,7 +483,7 @@ function performLocalPeerInteract(action: CoworkInteractAction, fromDockOrMenu =
   }
   if (action === 'pet' || action === 'chin') {
     const now = performance.now();
-    if (now - lastJealousSelfAt > 9000) {
+    if (now - lastJealousSelfAt > JEALOUS_SELF_COOLDOWN_MS) {
       lastJealousSelfAt = now;
       getLocalActiveEngine().triggerCoWorkGreet('glare_jealous', 1);
       agentCompanion.handleEvent({
@@ -522,35 +578,44 @@ const coworkClient = new CoWorkClient({
     reportCoworkStatusWithLedger(status);
   },
   onPeerJoined: (peer) => {
+    const now = performance.now();
+    const isQuickReconnect =
+      lastPeerLeftAt > 0 &&
+      now - lastPeerLeftAt < PEER_REJOIN_SILENT_MS &&
+      (!peer.peerId || !lastPeerLeftId || peer.peerId === lastPeerLeftId);
     const greetKind = pickCoWorkGreetKind(coworkClient.getLocalPeerId(), peer.peerId);
     syncCoworkStageVisuals();
-    coworkDesk.onPeerJoined(peer, greetKind);
+    coworkDesk.onPeerJoined(peer, greetKind, isQuickReconnect);
     const curPeek = engine.getPeekEdge() !== 'none' ? engine.getPeekEdge() : engine3d?.getPeekEdge() ?? 'none';
     if (curPeek !== 'none') {
       applyDualPeekEdge(curPeek, false);
     }
-    const localTarget = getLocalActiveEngine();
-    localTarget.triggerCoWorkGreet(greetKind, 1);
-    if (greetKind === 'hiss') {
-      agentCompanion.handleEvent({
-        kind: 'bubble',
-        text: t('cowork.greet_hiss_local'),
-        ttlMs: 2600,
-      });
-      if (settings.soundEnabled) catAudio.playTailFlick(true);
-    } else if (greetKind === 'cuddle') {
-      if (settings.soundEnabled) {
-        catAudio.setPurrIntensity(0.75, 'normal');
-        window.setTimeout(() => catAudio.setPurrIntensity(0), 1800);
+    if (!isQuickReconnect) {
+      const localTarget = getLocalActiveEngine();
+      localTarget.triggerCoWorkGreet(greetKind, 1);
+      if (greetKind === 'hiss') {
+        agentCompanion.handleEvent({
+          kind: 'bubble',
+          text: t('cowork.greet_hiss_local'),
+          ttlMs: 2600,
+        });
+        if (settings.soundEnabled) catAudio.playTailFlick(true);
+      } else if (greetKind === 'cuddle') {
+        if (settings.soundEnabled) {
+          catAudio.setPurrIntensity(0.75, 'normal');
+          window.setTimeout(() => catAudio.setPurrIntensity(0), 1800);
+        }
+      } else if (greetKind === 'sniff') {
+        if (settings.soundEnabled) catAudio.playBoopSneeze();
       }
-    } else if (greetKind === 'sniff') {
-      if (settings.soundEnabled) catAudio.playBoopSneeze();
     }
     if (privacyActive) {
       coworkClient.sendPrivacy(true);
     }
   },
-  onPeerLeft: () => {
+  onPeerLeft: (peerId) => {
+    lastPeerLeftId = peerId || '';
+    lastPeerLeftAt = performance.now();
     if (localHighFiveOfferTimer !== null) {
       window.clearTimeout(localHighFiveOfferTimer);
       localHighFiveOfferTimer = null;
@@ -578,55 +643,74 @@ const coworkClient = new CoWorkClient({
     coworkDesk.handlePeerPrivacy(active);
   },
   onPeerInteract: (action: CoworkInteractAction) => {
+    const now = performance.now();
     const peerName = coworkDesk.getPeerDisplayName();
     const target = getLocalActiveEngine();
+    const canShowActionBubble = (key: string, cooldownMs: number): boolean => {
+      const prev = lastPeerActionBubbleAt.get(key) ?? 0;
+      if (now - prev < cooldownMs) return false;
+      lastPeerActionBubbleAt.set(key, now);
+      return true;
+    };
     if (action === 'pet' || action === 'wave') {
       target.triggerHappyDemo?.(active3d ? 1.5 : 1500);
-      if (settings.soundEnabled) {
-        catAudio.setPurrIntensity(0.7, 'normal');
-        window.setTimeout(() => catAudio.setPurrIntensity(0), 1100);
+      if (now - lastPeerPetBubbleAt >= PEER_INTERACT_PET_BUBBLE_COOLDOWN_MS) {
+        lastPeerPetBubbleAt = now;
+        if (settings.soundEnabled) {
+          catAudio.setPurrIntensity(0.7, 'normal');
+          window.setTimeout(() => catAudio.setPurrIntensity(0), 1100);
+        }
+        agentCompanion.handleEvent({
+          kind: 'bubble',
+          text: t('cowork.interact_pet_bubble', { name: peerName }),
+          ttlMs: 3200,
+        });
       }
-      agentCompanion.handleEvent({
-        kind: 'bubble',
-        text: t('cowork.interact_pet_bubble', { name: peerName }),
-        ttlMs: 3200,
-      });
     } else if (action === 'boop') {
       target.triggerCuriousDemo?.(active3d ? 1.4 : 1400);
       if (settings.soundEnabled) catAudio.playBoopSneeze();
-      agentCompanion.handleEvent({
-        kind: 'bubble',
-        text: t('cowork.interact_boop_bubble', { name: peerName }),
-        ttlMs: 3200,
-      });
+      if (canShowActionBubble('boop', PEER_INTERACT_ACTION_BUBBLE_COOLDOWN_MS)) {
+        agentCompanion.handleEvent({
+          kind: 'bubble',
+          text: t('cowork.interact_boop_bubble', { name: peerName }),
+          ttlMs: 3200,
+        });
+      }
     } else if (action === 'poke') {
       target.triggerTailPatDemo?.();
       if (settings.soundEnabled) catAudio.playTailFlick(false);
-      agentCompanion.handleEvent({
-        kind: 'bubble',
-        text: t('cowork.interact_poke_bubble', { name: peerName }),
-        ttlMs: 3200,
-      });
+      if (canShowActionBubble('poke', PEER_INTERACT_ACTION_BUBBLE_COOLDOWN_MS)) {
+        agentCompanion.handleEvent({
+          kind: 'bubble',
+          text: t('cowork.interact_poke_bubble', { name: peerName }),
+          ttlMs: 3200,
+        });
+      }
     } else if (action === 'chin') {
       target.triggerHappyDemo?.(active3d ? 1.6 : 1600);
-      if (settings.soundEnabled) {
-        catAudio.setPurrIntensity(0.75, 'chin');
-        window.setTimeout(() => catAudio.setPurrIntensity(0), 1200);
+      if (now - lastPeerPetBubbleAt >= PEER_INTERACT_PET_BUBBLE_COOLDOWN_MS) {
+        lastPeerPetBubbleAt = now;
+        if (settings.soundEnabled) {
+          catAudio.setPurrIntensity(0.75, 'chin');
+          window.setTimeout(() => catAudio.setPurrIntensity(0), 1200);
+        }
+        agentCompanion.handleEvent({
+          kind: 'bubble',
+          text: t('cowork.interact_chin_bubble', { name: peerName }),
+          ttlMs: 3200,
+        });
       }
-      agentCompanion.handleEvent({
-        kind: 'bubble',
-        text: t('cowork.interact_chin_bubble', { name: peerName }),
-        ttlMs: 3200,
-      });
     } else if (action === 'wake') {
       target.triggerWakeDemo?.();
       target.triggerCrossDemo?.();
       if (settings.soundEnabled) catAudio.playAgentNotice('waiting');
-      agentCompanion.handleEvent({
-        kind: 'bubble',
-        text: t('cowork.interact_wake_bubble', { name: peerName }),
-        ttlMs: 3600,
-      });
+      if (canShowActionBubble('wake', PEER_INTERACT_ACTION_BUBBLE_COOLDOWN_MS)) {
+        agentCompanion.handleEvent({
+          kind: 'bubble',
+          text: t('cowork.interact_wake_bubble', { name: peerName }),
+          ttlMs: 3600,
+        });
+      }
     } else if (action === 'highfive_offer') {
       coworkDesk.setPeerHighFivePending(6200);
       coworkDesk.triggerPeerMood('highfive_wait');
@@ -668,13 +752,20 @@ const coworkClient = new CoWorkClient({
       });
     } else if (action === 'celebrate') {
       triggerBothCelebrate(t('cowork.celebrate_bubble', { name: peerName }));
+    } else if (action === 'cuddle') {
+      triggerBothCuddle(t('cowork.cuddle_bubble', { name: peerName }));
+    } else if (action === 'heart') {
+      triggerBothHeart(t('cowork.heart_bubble', { name: peerName }));
     } else if (action === 'local_petted') {
-      target.triggerCoWorkGreet('glare_jealous', 1);
-      agentCompanion.handleEvent({
-        kind: 'bubble',
-        text: t('cowork.jealous_peer_bubble', { name: peerName }),
-        ttlMs: 2800,
-      });
+      if (now - lastJealousPeerRecvAt >= JEALOUS_PEER_RECV_COOLDOWN_MS) {
+        lastJealousPeerRecvAt = now;
+        target.triggerCoWorkGreet('glare_jealous', 1);
+        agentCompanion.handleEvent({
+          kind: 'bubble',
+          text: t('cowork.jealous_peer_bubble', { name: peerName }),
+          ttlMs: 2800,
+        });
+      }
     }
   },
   onPeerBubble: (bubble) => {
@@ -1854,6 +1945,8 @@ async function bootstrap(): Promise<void> {
   let lastDragGlobalX: number | null = null;
   let dragInFlight = false;
   let nativeDragActive = false;
+  let localLeftMouseDown = false;
+  let localRightMouseDown = false;
   let cancelPendingTapVsDrag: (() => void) | null = null;
 
   const computeKeySoundPan = (vk: number): number => {
@@ -1917,6 +2010,8 @@ async function bootstrap(): Promise<void> {
         break;
       }
       case 'mouseDown':
+        if (p.button === 'left') localLeftMouseDown = true;
+        if (p.button === 'right') localRightMouseDown = true;
         agentCompanion.notifyRealUserInput();
         if (settings.typingSoundEnabled) {
           catAudio.playMouseDown(p.button);
@@ -1926,9 +2021,11 @@ async function bootstrap(): Promise<void> {
         break;
       case 'mouseUp':
         if (p.button === 'left') {
+          localLeftMouseDown = false;
           resolveLinuxMouseUp?.();
           cancelPendingTapVsDrag?.();
         }
+        if (p.button === 'right') localRightMouseDown = false;
         if (settings.typingSoundEnabled) {
           catAudio.playMouseUp(p.button);
         }
@@ -2166,6 +2263,7 @@ async function bootstrap(): Promise<void> {
   await listen<WindowCursorInfo>('kuro-cursor', (ev) => {
     const c = ev.payload;
     altOverride = Boolean(c.altOverride);
+    const draggingNow = dragInFlight || nativeDragActive;
     const interactive = !settings.clickThroughLocked || altOverride;
 
     if (isDualStageActive()) {
@@ -2173,22 +2271,37 @@ async function bootstrap(): Promise<void> {
         engine.getPeekEdge() !== 'none' || (engine3d?.getPeekEdge() ?? 'none') !== 'none';
       const overPeerSlot = dualPeeking ? c.relY >= 0.5 : c.relX >= 0.5;
       const localRelX = dualPeeking ? c.relX : overPeerSlot ? 1.15 : c.relX * 2;
-      const localOverCat = !overPeerSlot && c.overCat;
+      const localOverCat = !overPeerSlot && c.overCat && interactive && !draggingNow;
       const peerRelX = dualPeeking ? c.relX : overPeerSlot ? (c.relX - 0.5) * 2 : -0.15;
-      const peerOverCat = overPeerSlot && c.overCat && interactive;
+      const peerOverCat =
+        overPeerSlot &&
+        c.overCat &&
+        interactive &&
+        !draggingNow &&
+        !localLeftMouseDown &&
+        !localRightMouseDown;
 
-      if (localOverCat && !dualPeeking) {
+      if (active3d && engine3d) engine3d.onWindowCursor(localRelX, c.relY, localOverCat);
+      else engine.onWindowCursor(localRelX, c.relY, localOverCat);
+      coworkDesk.onPeerWindowCursor(
+        peerRelX,
+        c.relY,
+        peerOverCat,
+        c.relX,
+        c.relY,
+        interactive && !draggingNow,
+      );
+
+      // Only trigger partner jealousy when the user is genuinely petting their own cat (back-and-forth strokes),
+      // never on casual hover or cursor pass-through.
+      if (localOverCat && !dualPeeking && getLocalActiveEngine().isCursorPetting()) {
         const now = performance.now();
-        if (now - lastJealousPeerAt > 14_000) {
+        if (now - lastJealousPeerAt > JEALOUS_PEER_SEND_COOLDOWN_MS) {
           lastJealousPeerAt = now;
           coworkDesk.triggerPeerMood('glare_jealous');
           coworkClient.sendInteract('local_petted');
         }
       }
-
-      if (active3d && engine3d) engine3d.onWindowCursor(localRelX, c.relY, localOverCat);
-      else engine.onWindowCursor(localRelX, c.relY, localOverCat);
-      coworkDesk.onPeerWindowCursor(peerRelX, c.relY, peerOverCat, c.relX, c.relY, interactive);
 
       const petHover = localOverCat && interactive;
       if (petHover !== lastPetHover) {
@@ -2203,9 +2316,10 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
-    if (active3d && engine3d) engine3d.onWindowCursor(c.relX, c.relY, c.overCat);
-    else engine.onWindowCursor(c.relX, c.relY, c.overCat);
-    const petHover = c.overCat && interactive;
+    const singleOverCat = c.overCat && !draggingNow;
+    if (active3d && engine3d) engine3d.onWindowCursor(c.relX, c.relY, singleOverCat);
+    else engine.onWindowCursor(c.relX, c.relY, singleOverCat);
+    const petHover = singleOverCat && interactive;
     if (petHover !== lastPetHover) {
       lastPetHover = petHover;
       canvas.classList.toggle('pet-hover', petHover);

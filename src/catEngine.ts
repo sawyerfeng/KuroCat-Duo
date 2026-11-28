@@ -10,6 +10,7 @@ import {
 import { catAudio } from './audio';
 import { resolveCustomSkin, type CatSkinConfig, type ResolvedSkin } from './catSkins';
 import { DaFeiYuRenderer, type DaFeiYuLayout } from './dafeiyuRenderer';
+import { PetStrokeDetector } from './petStroke';
 
 export const LOGICAL_W = 420;
 export const LOGICAL_H = 440;
@@ -68,6 +69,7 @@ type CoWorkGreetKind2D =
   | 'feed_fish'
   | 'feed_coffee'
   | 'celebrate'
+  | 'heart'
   | 'glare_jealous'
   | 'peek_watch';
 
@@ -807,6 +809,7 @@ export class KuroCatEngine {
     const wasActive = this.isDragging || now < this.scruffDemoUntil;
     this.isDragging = Boolean(dragging);
     if (dragging) {
+      this.petStroke.reset();
       this.scruffDemoUntil = -10000;
       this.wakeCat(now, 'gentle');
       this.wakeAt = -10000;
@@ -1325,16 +1328,7 @@ export class KuroCatEngine {
   private blinkProgress = 0;
   private isBlinking = false;
 
-  private lastPetCursorX: number | null = null;
-  private lastPetCursorY: number | null = null;
-  private petAnchorX: number | null = null;
-  private petAnchorY: number | null = null;
-  private petStrokeDirX = 0;
-  private petStrokeDirY = 0;
-  private petStrokeTravel = 0;
-  private petReverseTravel = 0;
-  private petStrokeCount = 0;
-  private lastPetMoveAt = -10000;
+  private readonly petStroke = new PetStrokeDetector();
   private petEnergy = 0;
   private squintAmount = 0;
   private earTwitchLeft = 0;
@@ -1842,7 +1836,7 @@ export class KuroCatEngine {
           ? 1600
           : kind === 'celebrate'
             ? 3000
-            : kind === 'cuddle'
+            : kind === 'cuddle' || kind === 'heart'
               ? 2800
               : kind === 'sniff'
                 ? 2600
@@ -1860,10 +1854,10 @@ export class KuroCatEngine {
       this.crossHuffDir = towardSide;
       this.thumpPhase = 0;
       this.squashSpring.kick(-2.2);
-    } else if (kind === 'cuddle') {
+    } else if (kind === 'cuddle' || kind === 'heart') {
       this.petEnergy = 1.0;
-      this.chinAmount = 0.55;
-      this.squashSpring.kick(1.6);
+      this.chinAmount = kind === 'heart' ? 0.65 : 0.55;
+      this.squashSpring.kick(kind === 'heart' ? 2.0 : 1.6);
     } else if (kind === 'highfive' || kind === 'celebrate') {
       this.petEnergy = 0.95;
       this.earPerkSpring.kick(2.2);
@@ -2487,15 +2481,11 @@ export class KuroCatEngine {
   }
 
   private resetPetStrokes(): void {
-    this.lastPetCursorX = null;
-    this.lastPetCursorY = null;
-    this.petAnchorX = null;
-    this.petAnchorY = null;
-    this.petStrokeDirX = 0;
-    this.petStrokeDirY = 0;
-    this.petStrokeTravel = 0;
-    this.petReverseTravel = 0;
-    this.petStrokeCount = 0;
+    this.petStroke.reset();
+  }
+
+  public isCursorPetting(now = performance.now()): boolean {
+    return this.petStroke.isActivelyPetting(now);
   }
 
   private isCursorNearDafeiyuPeekHead(relX: number, relY: number): boolean {
@@ -2558,83 +2548,27 @@ export class KuroCatEngine {
     this.cursorRelY = relY;
     this.cursorOverCat = effectiveOverCat;
 
-    if (effectiveOverCat && !this.mouseLeftDown && !this.mouseRightDown) {
-      const now = performance.now();
-      const px = relX * this.logicalW;
-      const py = relY * this.logicalH;
-      if (this.lastPetCursorX !== null && this.lastPetCursorY !== null) {
-        const dx = px - this.lastPetCursorX;
-        const dy = py - this.lastPetCursorY;
-        const dist = Math.hypot(dx, dy);
-        if (dist > 1.5 && dist < 80) {
-          this.lastPetMoveAt = now;
-          const MIN_STROKE_PX = 14;
-          const REQUIRED_STROKES = 2;
-
-          if (this.petAnchorX === null || this.petAnchorY === null) {
-            this.petAnchorX = this.lastPetCursorX;
-            this.petAnchorY = this.lastPetCursorY;
-          }
-
-          if (this.petStrokeDirX === 0 && this.petStrokeDirY === 0) {
-            const vx = px - this.petAnchorX;
-            const vy = py - this.petAnchorY;
-            const segLen = Math.hypot(vx, vy);
-            if (segLen >= MIN_STROKE_PX) {
-              this.petStrokeDirX = vx / segLen;
-              this.petStrokeDirY = vy / segLen;
-              this.petStrokeTravel = segLen;
-              this.petReverseTravel = 0;
-            }
-          } else {
-            const ux = dx / dist;
-            const uy = dy / dist;
-            const dot = ux * this.petStrokeDirX + uy * this.petStrokeDirY;
-            if (dot >= 0.35) {
-              // Continuing along the same straight pass across the cat
-              this.petStrokeTravel += dist;
-              this.petReverseTravel = Math.max(0, this.petReverseTravel - dist * 0.5);
-            } else {
-              // Reversing or curving (back-and-forth petting / circular rub)
-              this.petReverseTravel += dist;
-              if (this.petStrokeTravel >= MIN_STROKE_PX && this.petReverseTravel >= MIN_STROKE_PX) {
-                this.petStrokeCount += 1;
-                this.petStrokeDirX = ux;
-                this.petStrokeDirY = uy;
-                this.petStrokeTravel = this.petReverseTravel;
-                this.petReverseTravel = 0;
-                this.petAnchorX = this.lastPetCursorX;
-                this.petAnchorY = this.lastPetCursorY;
-              }
-            }
-          }
-
-          // Only unlock petting energy & purring after intentional back-and-forth / circular strokes (Fixes #13)
-          if (this.petStrokeCount >= REQUIRED_STROKES) {
-            const zone = this.hitTestCatZoneLogical(px, py);
-            if (zone === 'chin') {
-              this.chinScratchEnergy = Math.min(1.4, this.chinScratchEnergy + dist * 0.018);
-              this.nextHeartAt = Math.min(this.nextHeartAt, now + 180);
-            } else {
-              this.petEnergy = Math.min(1, this.petEnergy + dist * 0.015);
-              if (this.petEnergy > 0.55) {
-                this.hadHeartyPet = true;
-              }
-            }
-            this.wakeCat(now, 'gentle');
-            this.wakeAt = -10000;
-            this.isCross = false;
-            this.annoy = 0;
-          }
-        }
+    const px = relX * this.logicalW;
+    const py = relY * this.logicalH;
+    const canPet =
+      effectiveOverCat && !this.mouseLeftDown && !this.mouseRightDown && !this.isDragging;
+    // Only unlock petting energy & purring after intentional back-and-forth / circular strokes (Fixes #13)
+    const petHit = this.petStroke.update(px, py, canPet, now);
+    if (petHit.unlocked) {
+      const zone = this.hitTestCatZoneLogical(px, py);
+      if (zone === 'chin') {
+        this.chinScratchEnergy = Math.min(1.4, this.chinScratchEnergy + petHit.dist * 0.018);
+        this.nextHeartAt = Math.min(this.nextHeartAt, now + 180);
       } else {
-        this.petAnchorX = px;
-        this.petAnchorY = py;
+        this.petEnergy = Math.min(1, this.petEnergy + petHit.dist * 0.015);
+        if (this.petEnergy > 0.55) {
+          this.hadHeartyPet = true;
+        }
       }
-      this.lastPetCursorX = px;
-      this.lastPetCursorY = py;
-    } else {
-      this.resetPetStrokes();
+      this.wakeCat(now, 'gentle');
+      this.wakeAt = -10000;
+      this.isCross = false;
+      this.annoy = 0;
     }
   }
 
@@ -2794,9 +2728,7 @@ export class KuroCatEngine {
       }
     }
 
-    if (this.petStrokeCount > 0 && now - this.lastPetMoveAt > 2200) {
-      this.resetPetStrokes();
-    }
+    this.petStroke.expireIfIdle(now);
 
     const mLerp = 1 - Math.exp(-28 * dt);
     this.mouseOffsetX += (this.mouseTargetOffsetX - this.mouseOffsetX) * mLerp;
@@ -3299,6 +3231,42 @@ export class KuroCatEngine {
               createdAt: now,
               lifetime: 1050,
             });
+          }
+        } else if (g.kind === 'heart') {
+          const pulse = Math.sin(gu * Math.PI * 6) * 0.08;
+          greetLean = g.side * 0.45 * env;
+          greetHeadTilt = -g.side * (0.12 + pulse) * env;
+          greetGazeX = g.side * 0.72;
+          greetFaceTurn = g.side * 6.5 * env;
+          if (gu < 0.88) {
+            this.petEnergy = Math.max(this.petEnergy, 0.96);
+          }
+          const heartMarks = [0.12, 0.28, 0.46, 0.64, 0.80];
+          if (g.fxStage < heartMarks.length && gu >= heartMarks[g.fxStage]) {
+            g.fxStage += 1;
+            const spread = (g.fxStage % 2 === 0 ? 1 : -1) * 14;
+            this.fxParticles.push({
+              kind: 'heart',
+              x: headPt.x + g.side * 18 + spread,
+              y: headPt.y - 12 - (g.fxStage % 3) * 10,
+              vx: g.side * 16 + spread * 0.6,
+              vy: -40,
+              size: g.fxStage === 3 ? 16.5 : 13.5,
+              createdAt: now,
+              lifetime: 1150,
+            });
+            if (g.fxStage === 2 || g.fxStage === 4) {
+              this.fxParticles.push({
+                kind: 'sparkle',
+                x: headPt.x + g.side * 30,
+                y: headPt.y - 26,
+                vx: g.side * 18,
+                vy: -26,
+                size: 11,
+                createdAt: now,
+                lifetime: 720,
+              });
+            }
           }
         } else if (g.kind === 'highfive') {
           greetLean = g.side * 0.52 * env;
@@ -3857,18 +3825,26 @@ export class KuroCatEngine {
       this.coworkGreet &&
       !this.privacyMode &&
       !heldKey &&
-      (this.coworkGreet.kind === 'highfive' ||
-        this.coworkGreet.kind === 'highfive_wait' ||
-        this.coworkGreet.kind === 'celebrate' ||
-        this.coworkGreet.kind === 'hiss') &&
-      ((this.coworkGreet.side > 0 && paw.side === 'right') ||
-        (this.coworkGreet.side < 0 && paw.side === 'left'))
+      (this.coworkGreet.kind === 'heart' ||
+        ((this.coworkGreet.kind === 'highfive' ||
+          this.coworkGreet.kind === 'highfive_wait' ||
+          this.coworkGreet.kind === 'celebrate' ||
+          this.coworkGreet.kind === 'hiss') &&
+          ((this.coworkGreet.side > 0 && paw.side === 'right') ||
+            (this.coworkGreet.side < 0 && paw.side === 'left'))))
     ) {
       const g = this.coworkGreet;
       const gu = Math.max(0, Math.min(1, (now - g.t0) / g.dur));
       paw.mode = 'greet';
       const baseSp = this.spinePoint(0.75, 0);
-      if (g.kind === 'highfive') {
+      if (g.kind === 'heart') {
+        const lift = gu < 0.20 ? gu / 0.20 : gu < 0.80 ? 1 : Math.max(0, (1 - gu) / 0.20);
+        const beat = Math.sin(gu * Math.PI * 8) * 5;
+        paw.target = {
+          x: baseSp.x + g.side * 12 + (paw.side === 'right' ? 1 : -1) * (16 + beat * 0.4),
+          y: baseSp.y - lift * 76 - beat,
+        };
+      } else if (g.kind === 'highfive') {
         const reach = gu < 0.25 ? gu / 0.25 : gu < 0.68 ? 1 : Math.max(0, (1 - gu) / 0.32);
         const clapPop = gu >= 0.32 && gu <= 0.46 ? Math.sin(((gu - 0.32) / 0.14) * Math.PI) * 10 : 0;
         paw.target = {

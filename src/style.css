@@ -176,8 +176,8 @@ html.win7-ulw-mode .tail-picker-bar {
   transform: translateX(-50%) translateY(0);
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 4px 6px;
+  gap: 2px;
+  padding: 3px 5px;
   border-radius: 999px;
   background: rgba(18, 20, 26, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.16);
@@ -193,14 +193,14 @@ html.win7-ulw-mode .tail-picker-bar {
 }
 
 .peer-dock-btn {
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.06);
   color: #f3f4f6;
-  font-size: 13.5px;
+  font-size: 13px;
   line-height: 1;
   cursor: pointer;
   display: inline-flex;
@@ -2388,6 +2388,28 @@ html.win7-ulw-mode .scheme-a-menu #collar-row {
   display: grid;
   grid-template-columns: 1fr 1fr auto;
   gap: 5px;
+}
+
+.cowork-pomo-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.cowork-pomo-min-input {
+  width: 58px !important;
+  flex: 0 0 58px;
+  text-align: center;
+  padding: 4px 6px !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.cowork-pomo-unit {
+  font-size: 11px;
+  color: #9ca3af;
+  flex: 1 1 auto;
+  white-space: nowrap;
 }
 
 .cowork-ts-box {

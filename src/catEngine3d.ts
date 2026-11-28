@@ -9,6 +9,7 @@ import type { KeyboardLayoutId } from './keyboardLayout';
 import type { CatHitZone, KeyboardOrientation, PeekEdge, TailKeyMode } from './catEngine';
 import { DEFAULT_TAIL_KEY_IDS } from './catEngine';
 import { catAudio } from './audio';
+import { PetStrokeDetector } from './petStroke';
 import {
   FurShaderSystem,
   resolveFurPalette3D,
@@ -938,6 +939,7 @@ export class KuroCatEngine3D {
   private lastSampleY: number | null = null;
   private lastSampleT = -100;
 
+  private readonly petStroke = new PetStrokeDetector();
   private petting = false;
   private petUntil = -100;
   private petX = 0;
@@ -976,6 +978,7 @@ export class KuroCatEngine3D {
       | 'feed_fish'
       | 'feed_coffee'
       | 'celebrate'
+      | 'heart'
       | 'glare_jealous'
       | 'peek_watch';
     t0: number;
@@ -2824,6 +2827,7 @@ export class KuroCatEngine3D {
       | 'feed_fish'
       | 'feed_coffee'
       | 'celebrate'
+      | 'heart'
       | 'glare_jealous'
       | 'peek_watch',
     towardSide: -1 | 1,
@@ -2841,7 +2845,7 @@ export class KuroCatEngine3D {
           ? 1.6
           : kind === 'celebrate'
             ? 3.0
-            : kind === 'cuddle'
+            : kind === 'cuddle' || kind === 'heart'
               ? 2.8
               : kind === 'sniff'
                 ? 2.6
@@ -2857,11 +2861,11 @@ export class KuroCatEngine3D {
       this.annoy = 0.92;
       this.lastPoke = this.elapsed;
       this.sSquash.kick(-0.34);
-    } else if (kind === 'cuddle') {
+    } else if (kind === 'cuddle' || kind === 'heart') {
       this.petting = true;
       this.petUntil = Math.max(this.petUntil, this.elapsed + dur - 0.2);
       this.petX = towardSide * 0.8;
-      this.sSquash.kick(0.24);
+      this.sSquash.kick(kind === 'heart' ? 0.30 : 0.24);
     } else if (kind === 'highfive' || kind === 'celebrate') {
       this.petting = true;
       this.petUntil = Math.max(this.petUntil, this.elapsed + dur - 0.3);
@@ -2986,6 +2990,7 @@ export class KuroCatEngine3D {
     const wasActive = this.isDragging || this.elapsed < this.scruffDemoUntil;
     this.isDragging = Boolean(dragging);
     if (dragging) {
+      this.petStroke.reset();
       this.scruffDemoUntil = -100;
       this.wake('gentle');
       this.wakeAt = -100;
@@ -3278,7 +3283,12 @@ export class KuroCatEngine3D {
     this.getMousePaw().lastActive = this.elapsed;
   }
 
+  public isCursorPetting(now = performance.now()): boolean {
+    return this.petStroke.isActivelyPetting(now);
+  }
+
   public onWindowCursor(relX: number, relY: number, overCat: boolean): void {
+    const now = performance.now();
     const delta = Math.hypot(relX - this.lastCursorRelX, relY - this.lastCursorRelY);
     this.lastCursorRelX = relX;
     this.lastCursorRelY = relY;
@@ -3292,7 +3302,9 @@ export class KuroCatEngine3D {
       this.cursorActiveAt = this.elapsed;
       this.wakeRendering();
     }
-    if (overCat && !this.leftMouseDown && !this.rightMouseDown && delta > 0.006) {
+    const canPet = overCat && !this.leftMouseDown && !this.rightMouseDown && !this.isDragging;
+    const petHit = this.petStroke.update(relX * 420, relY * 440, canPet, now);
+    if (petHit.unlocked) {
       // Lower face / upper chest rub triggers warm chin scratch; upper head rub triggers classic head petting!
       const isChinZone = relY >= 0.44 && relY <= 0.62 && relX >= 0.36 && relX <= 0.64;
       if (isChinZone) {
@@ -4018,6 +4030,37 @@ export class KuroCatEngine3D {
               1.35,
             );
           }
+        } else if (g.kind === 'heart') {
+          const pulse = Math.sin(gu * Math.PI * 6) * 0.08;
+          greetShift = g.side * 0.22 * env;
+          greetYaw = g.side * 0.22 * env;
+          greetRoll = -g.side * (0.14 + pulse) * env;
+          greetGazeX = g.side * 0.72;
+          const heartMarks = [0.12, 0.28, 0.46, 0.64, 0.80];
+          if (g.fxStage < heartMarks.length && gu >= heartMarks[g.fxStage]) {
+            g.fxStage += 1;
+            const spread = (g.fxStage % 2 === 0 ? 1 : -1) * 0.18;
+            this.spawnFx(
+              'heart',
+              new THREE.Vector3(
+                this.homePos.x + g.side * 0.24 + spread,
+                1.28 + (g.fxStage % 3) * 0.12,
+                this.homePos.z + 0.58,
+              ),
+              new THREE.Vector3(g.side * 0.22 + spread * 0.5, 0.56, 0.06),
+              0.26 + (g.fxStage === 3 ? 0.08 : 0),
+              1.45,
+            );
+            if (g.fxStage === 2 || g.fxStage === 4) {
+              this.spawnFx(
+                'sparkle',
+                new THREE.Vector3(this.homePos.x + g.side * 0.36, 1.48, this.homePos.z + 0.54),
+                new THREE.Vector3(g.side * 0.28, 0.42, 0.04),
+                0.20,
+                0.85,
+              );
+            }
+          }
         } else if (g.kind === 'highfive') {
           greetShift = g.side * 0.24 * env;
           greetYaw = g.side * 0.30 * env;
@@ -4660,11 +4703,12 @@ export class KuroCatEngine3D {
         !activeForKey &&
         this.coworkGreet !== null &&
         !this.privacyMode &&
-        (this.coworkGreet.kind === 'highfive' ||
-          this.coworkGreet.kind === 'highfive_wait' ||
-          this.coworkGreet.kind === 'celebrate' ||
-          this.coworkGreet.kind === 'hiss') &&
-        ((this.coworkGreet.side > 0 && !isLeft) || (this.coworkGreet.side < 0 && isLeft));
+        (this.coworkGreet.kind === 'heart' ||
+          ((this.coworkGreet.kind === 'highfive' ||
+            this.coworkGreet.kind === 'highfive_wait' ||
+            this.coworkGreet.kind === 'celebrate' ||
+            this.coworkGreet.kind === 'hiss') &&
+            ((this.coworkGreet.side > 0 && !isLeft) || (this.coworkGreet.side < 0 && isLeft))));
       const activeForStretch = !activeForScruff && !activeForPeek && !activeForKey && !activeForMouse && !activeForGreet && this.stretchAmt > 0.10;
       const activeForKnead = !activeForScruff && !activeForPeek && !activeForKey && !activeForMouse && !activeForGreet && this.kneadAmt > 0.10;
 
@@ -4760,6 +4804,15 @@ export class KuroCatEngine3D {
             this.homePos.x + g.side * (0.42 + cheer * 0.20),
             0.76 + cheer * 0.36,
             this.homePos.z + 0.56,
+          );
+        } else if (g.kind === 'heart') {
+          // Both paws form an adorable pulsing heart pose in front of the chest!
+          const lift = gu < 0.20 ? gu / 0.20 : gu < 0.80 ? 1 : Math.max(0, (1 - gu) / 0.20);
+          const beat = Math.sin(gu * Math.PI * 8) * 0.035;
+          this.tmpV1.set(
+            this.homePos.x + g.side * 0.12 + paw.side * (0.14 + beat * 0.5),
+            0.46 + lift * 0.44 + beat,
+            this.homePos.z + 0.62,
           );
         } else {
           // Defensive hiss paw swipe toward center!

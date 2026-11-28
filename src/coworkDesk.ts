@@ -22,6 +22,10 @@ import type {
   CoworkStatusSnapshot,
 } from './coworkClient';
 import { t } from './i18n';
+import { PetStrokeDetector } from './petStroke';
+
+const PEER_PET_SEND_COOLDOWN_MS = 8000;
+const PEER_DOCK_HOVER_SHOW_DELAY_MS = 220;
 
 export interface CoWorkDeskElements {
   deskStageEl: HTMLDivElement;
@@ -90,6 +94,7 @@ export class CoWorkDeskController {
   private localNickname = '';
   private isWin7Ulw = false;
   private peerBubbleTimer: number | null = null;
+  private readonly peerPetStroke = new PetStrokeDetector();
   private lastPeerPetSentAt = 0;
   private lastPeerTypingAt = 0;
   private peerStatusDotTimer: number | null = null;
@@ -103,6 +108,7 @@ export class CoWorkDeskController {
   private peerHighFiveTimer: number | null = null;
   private peerDockHovered = false;
   private peerDockVisible = false;
+  private peerDockShowTimer: number | null = null;
   private peerDockHideTimer: number | null = null;
   private lastReportedDockOpen = false;
   private peerDockHighFiveBtn: HTMLButtonElement | null = null;
@@ -182,6 +188,7 @@ export class CoWorkDeskController {
     if (!enabled) {
       this.stopPomoLocal();
       this.hidePeerBubble();
+      this.peerPetStroke.reset();
       this.peerConnected = false;
       this.peerPrivacy = false;
       this.setPeerHighFivePending(0);
@@ -262,7 +269,7 @@ export class CoWorkDeskController {
     this.updateNameplates();
   }
 
-  public onPeerJoined(peer: CoworkPeerInfo, greetKind?: CoWorkGreetKind): void {
+  public onPeerJoined(peer: CoworkPeerInfo, greetKind?: CoWorkGreetKind, silent = false): void {
     this.peerConnected = true;
     this.peerPrivacy = false;
     this.activeGreetKind = greetKind ?? null;
@@ -279,6 +286,15 @@ export class CoWorkDeskController {
       this.getActivePeerEngine()?.triggerCoWorkGreet?.(this.activeGreetKind, -1);
     } else {
       this.getActivePeerEngine()?.triggerHappyDemo?.(1.6);
+    }
+
+    if (silent) {
+      this.pendingJoinWelcome = false;
+      if (this.joinWelcomeFallbackTimer !== null) {
+        window.clearTimeout(this.joinWelcomeFallbackTimer);
+        this.joinWelcomeFallbackTimer = null;
+      }
+      return;
     }
 
     if (this.peerProfile.nickname.trim()) {
@@ -334,6 +350,7 @@ export class CoWorkDeskController {
       this.joinWelcomeFallbackTimer = null;
     }
     this.hidePeerBubble();
+    this.peerPetStroke.reset();
     this.setPeerHighFivePending(0);
     this.hidePeerDockImmediately();
     this.peerEngine2d?.setPrivacyMode(false);
@@ -438,7 +455,7 @@ export class CoWorkDeskController {
       this.stopPomoLocal();
       return;
     }
-    const durationMs = Math.max(10, Math.min(7200, pomo.durationSec)) * 1000;
+    const durationMs = Math.max(10, Math.min(10800, pomo.durationSec)) * 1000;
     const endAt = (pomo.startedAt || Date.now()) + durationMs;
     if (endAt <= Date.now()) {
       this.stopPomoLocal();
@@ -482,6 +499,13 @@ export class CoWorkDeskController {
     }
   }
 
+  private cancelPeerDockShow(): void {
+    if (this.peerDockShowTimer !== null) {
+      window.clearTimeout(this.peerDockShowTimer);
+      this.peerDockShowTimer = null;
+    }
+  }
+
   private cancelPeerDockHide(): void {
     if (this.peerDockHideTimer !== null) {
       window.clearTimeout(this.peerDockHideTimer);
@@ -492,6 +516,7 @@ export class CoWorkDeskController {
   private showPeerDock(): void {
     if (!this.enabled || !this.peerConnected) return;
     if (this.currentPeekEdge !== 'none' || this.currentPeekPreview !== 'none') return;
+    this.cancelPeerDockShow();
     this.cancelPeerDockHide();
     if (!this.peerDockVisible) {
       this.peerDockVisible = true;
@@ -500,7 +525,19 @@ export class CoWorkDeskController {
     }
   }
 
+  private schedulePeerDockShow(delayMs = PEER_DOCK_HOVER_SHOW_DELAY_MS): void {
+    if (!this.enabled || !this.peerConnected) return;
+    if (this.currentPeekEdge !== 'none' || this.currentPeekPreview !== 'none') return;
+    this.cancelPeerDockHide();
+    if (this.peerDockVisible || this.peerDockShowTimer !== null) return;
+    this.peerDockShowTimer = window.setTimeout(() => {
+      this.peerDockShowTimer = null;
+      this.showPeerDock();
+    }, delayMs);
+  }
+
   private schedulePeerDockHide(delayMs = 420): void {
+    this.cancelPeerDockShow();
     if (!this.peerDockVisible || this.peerDockHovered) return;
     if (this.peerDockHideTimer !== null) return;
     this.peerDockHideTimer = window.setTimeout(() => {
@@ -513,6 +550,7 @@ export class CoWorkDeskController {
   }
 
   public hidePeerDockImmediately(): void {
+    this.cancelPeerDockShow();
     this.cancelPeerDockHide();
     this.peerDockHovered = false;
     if (this.peerDockVisible) {
@@ -545,7 +583,10 @@ export class CoWorkDeskController {
     winRelY?: number,
     interactive = true,
   ): void {
-    if (!this.enabled || !this.peerConnected) return;
+    if (!this.enabled || !this.peerConnected) {
+      this.peerPetStroke.reset();
+      return;
+    }
     const eng = this.getActivePeerEngine();
     if (!eng) return;
     eng.onWindowCursor(slotRelX, slotRelY, overPeerCat);
@@ -556,19 +597,27 @@ export class CoWorkDeskController {
         : false;
     if (!interactive) {
       this.hidePeerDockImmediately();
-    } else if (overPeerCat || overDockByCoords || this.peerDockHovered) {
+    } else if (overDockByCoords || this.peerDockHovered) {
       this.showPeerDock();
+    } else if (overPeerCat) {
+      this.schedulePeerDockShow(PEER_DOCK_HOVER_SHOW_DELAY_MS);
     } else {
       this.schedulePeerDockHide(420);
     }
 
-    if (overPeerCat) {
-      const now = performance.now();
-      if (now - this.lastPeerPetSentAt > 1400) {
-        this.lastPeerPetSentAt = now;
-        const isChin = slotRelY >= 0.45 && slotRelY <= 0.62 && slotRelX >= 0.36 && slotRelX <= 0.64;
-        this.hooks.onInteractPeer(isChin ? 'chin' : 'pet');
-      }
+    const now = performance.now();
+    // Only send cross-screen pet/chin interactions after intentional back-and-forth / circular rubbing,
+    // never on casual cursor pass-through or stationary hover.
+    const petHit = this.peerPetStroke.update(
+      slotRelX * 420,
+      slotRelY * 440,
+      overPeerCat && interactive,
+      now,
+    );
+    if (petHit.unlocked && now - this.lastPeerPetSentAt > PEER_PET_SEND_COOLDOWN_MS) {
+      this.lastPeerPetSentAt = now;
+      const isChin = slotRelY >= 0.45 && slotRelY <= 0.62 && slotRelX >= 0.36 && slotRelX <= 0.64;
+      this.hooks.onInteractPeer(isChin ? 'chin' : 'pet');
     }
   }
 
