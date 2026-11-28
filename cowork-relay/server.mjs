@@ -36,7 +36,7 @@ const TLS_KEY = (process.env.TLS_KEY || '').trim();
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const MAX_FRAME_BYTES = 256 * 1024;
 const MAX_PEERS_PER_ROOM = 2;
-const PING_INTERVAL_MS = 25_000;
+const PING_INTERVAL_MS = 12_000;
 const RELAYABLE_TYPES = new Set([
   'sealed',
   'profile',
@@ -300,6 +300,10 @@ class PeerClient {
         }
 
         if (roomSet.size >= MAX_PEERS_PER_ROOM) {
+          // Immediately probe existing sockets in this room so any half-open zombie drops quickly
+          for (const other of [...roomSet]) {
+            other.sendControl(0x9, Buffer.from('probe'));
+          }
           this.sendJson({ type: 'room_full', message: 'Room already has 2 cats' });
           return;
         }

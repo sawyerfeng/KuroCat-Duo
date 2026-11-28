@@ -690,6 +690,9 @@ export class CoWorkClient {
       prev.mode !== next.mode;
 
     if (endpointChanged || !this.ws || this.ws.isClosed()) {
+      if (endpointChanged) {
+        this.peerId = createEphemeralPeerId();
+      }
       this.activeBaseUrl = baseUrl;
       this.activeRoom = room;
       this.reconnectAttempts = 0;
@@ -840,22 +843,23 @@ export class CoWorkClient {
     });
   }
 
-  private async connectNow(): Promise<void> {
+  private async connectNow(preserveRoomFullStatus = false): Promise<void> {
     if (this.disposed || !this.config?.enabled || !this.activeBaseUrl) return;
     const myGen = ++this.connectGen;
     this.clearTimers();
     this.closeSocketOnly();
     this.sanitizer.reset();
-    this.peerId = createEphemeralPeerId();
 
-    this.emitStatus({
-      state: 'connecting',
-      mode: this.config.mode,
-      room: this.activeRoom,
-      peerConnected: false,
-      peerName: '',
-      detail: '',
-    });
+    if (!preserveRoomFullStatus || this.status.state !== 'room_full') {
+      this.emitStatus({
+        state: 'connecting',
+        mode: this.config.mode,
+        room: this.activeRoom,
+        peerConnected: false,
+        peerName: '',
+        detail: '',
+      });
+    }
 
     // Derive hashed room ID (for public relay) + 256-bit AES-GCM E2EE key locally
     const hashRoomId = this.config.mode === 'relay';
@@ -950,14 +954,17 @@ export class CoWorkClient {
     };
   }
 
-  private scheduleReconnect(): void {
+  private scheduleReconnect(fixedDelayMs?: number, preserveRoomFullStatus = false): void {
     if (this.disposed || !this.config?.enabled) return;
     if (this.reconnectTimer !== null) return;
     this.reconnectAttempts += 1;
-    const delayMs = Math.min(5000, 1200 + this.reconnectAttempts * 900);
+    const delayMs =
+      typeof fixedDelayMs === 'number'
+        ? fixedDelayMs
+        : Math.min(5000, 1200 + this.reconnectAttempts * 900);
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
-      void this.connectNow();
+      void this.connectNow(preserveRoomFullStatus);
     }, delayMs);
   }
 
@@ -1063,6 +1070,8 @@ export class CoWorkClient {
           detail: 'room_full',
         });
         this.closeSocketOnly();
+        // Gently retry in case an abrupt app restart/update left a stale socket awaiting relay heartbeat cleanup
+        this.scheduleReconnect(6000, true);
         break;
       }
 
