@@ -157,7 +157,7 @@ let catList: CatSkinConfig[] = [...DEFAULT_BUILTIN_CATS];
 let resolvedBackendLocale: string | null = null;
 let sliderDragging = false;
 let opacitySliderDragging = false;
-let currentAppVersion = '1.0.0';
+let currentAppVersion = '1.0.1';
 let cachedUpdateInfo: UpdateInfo | null = null;
 let updateBusy = false;
 let activeTab: MenuTabId = 'appearance';
@@ -271,6 +271,7 @@ function renderCoworkStatus(): void {
     default:
       coworkStatusDotEl.classList.add('is-error');
       coworkStatusBadgeEl.textContent = t('cowork.status_error');
+      coworkStatusBadgeEl.title = coworkStatus.detail || '';
       break;
   }
 }

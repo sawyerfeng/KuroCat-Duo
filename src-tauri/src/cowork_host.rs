@@ -8,11 +8,11 @@
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_FRAME_BYTES: usize = 256 * 1024;
@@ -334,6 +334,7 @@ fn stop_locked(slot: &mut Option<HostControl>) {
 }
 
 pub fn shutdown_cowork_host() {
+    close_ws_client(None);
     if let Ok(mut guard) = control_slot().lock() {
         stop_locked(&mut guard);
     }
@@ -707,7 +708,7 @@ fn perform_ws_handshake(stream: &TcpStream) -> io::Result<bool> {
     Ok(true)
 }
 
-fn read_ws_frame(stream: &mut TcpStream) -> io::Result<Option<(u8, Vec<u8>)>> {
+fn read_ws_frame<R: Read>(stream: &mut R) -> io::Result<Option<(u8, Vec<u8>)>> {
     let mut assembled = Vec::new();
     let mut first_opcode: Option<u8> = None;
 
@@ -903,6 +904,441 @@ fn base64_encode(bytes: &[u8]) -> String {
     out
 }
 
+// ---- Native zero-dependency RFC 6455 ws:// Client Bridge ----
+// Bypasses macOS WKWebView ATS / WebKitGTK Mixed Content restrictions for plain `ws://`
+// relays (DDNS / LAN / Tailscale) while preserving client-side AES-256-GCM E2EE.
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WsClientEvent {
+    pub id: u64,
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+enum ClientOutbound {
+    Text(String),
+    Pong(Vec<u8>),
+    Close,
+}
+
+struct ActiveWsClient {
+    id: u64,
+    running: Arc<AtomicBool>,
+    tx: mpsc::SyncSender<ClientOutbound>,
+    stream: Arc<Mutex<Option<TcpStream>>>,
+}
+
+static WS_CLIENT_SLOT: OnceLock<Mutex<Option<ActiveWsClient>>> = OnceLock::new();
+static NEXT_WS_CLIENT_ID: AtomicU64 = AtomicU64::new(1);
+static WS_MASK_NONCE: AtomicU64 = AtomicU64::new(0x9E37_79B9_7F4A_7C15);
+
+fn ws_client_slot() -> &'static Mutex<Option<ActiveWsClient>> {
+    WS_CLIENT_SLOT.get_or_init(|| Mutex::new(None))
+}
+
+fn next_mask_bytes() -> [u8; 4] {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let seq = WS_MASK_NONCE.fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::Relaxed);
+    let mut x = nanos ^ seq.rotate_left(17);
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 27;
+    ((x ^ (x >> 31)) as u32).to_be_bytes()
+}
+
+fn next_ws_key_b64() -> String {
+    let mut raw = [0u8; 16];
+    for chunk in raw.chunks_exact_mut(4) {
+        chunk.copy_from_slice(&next_mask_bytes());
+    }
+    base64_encode(&raw)
+}
+
+pub(crate) fn parse_ws_url(raw: &str) -> Result<(String, u16, String, String), String> {
+    let trimmed = raw.trim();
+    let rest = trimmed
+        .strip_prefix("ws://")
+        .or_else(|| trimmed.strip_prefix("WS://"))
+        .ok_or_else(|| "Native bridge only handles ws:// URLs".to_string())?;
+
+    let (authority, path_and_query) = match rest.find(['/', '?']) {
+        Some(idx) => {
+            let tail = &rest[idx..];
+            let pq = if tail.starts_with('?') {
+                format!("/{}", tail)
+            } else {
+                tail.to_string()
+            };
+            (&rest[..idx], pq)
+        }
+        None => (rest, "/".to_string()),
+    };
+
+    if authority.is_empty() {
+        return Err("Missing host in WebSocket URL".to_string());
+    }
+
+    let (host, port, host_header) = if let Some(bracketed) = authority.strip_prefix('[') {
+        let end = bracketed
+            .find(']')
+            .ok_or_else(|| "Invalid IPv6 host in WebSocket URL".to_string())?;
+        let ipv6 = &bracketed[..end];
+        let after = &bracketed[end + 1..];
+        let port = if let Some(p_str) = after.strip_prefix(':') {
+            p_str
+                .parse::<u16>()
+                .map_err(|_| "Invalid port in WebSocket URL".to_string())?
+        } else if after.is_empty() {
+            80
+        } else {
+            return Err("Invalid IPv6 authority in WebSocket URL".to_string());
+        };
+        let hdr = if port == 80 {
+            format!("[{}]", ipv6)
+        } else {
+            format!("[{}]:{}", ipv6, port)
+        };
+        (ipv6.to_string(), port, hdr)
+    } else if let Some(colon) = authority.rfind(':') {
+        let host_part = &authority[..colon];
+        let port_part = &authority[colon + 1..];
+        let port = port_part
+            .parse::<u16>()
+            .map_err(|_| "Invalid port in WebSocket URL".to_string())?;
+        if host_part.is_empty() {
+            return Err("Missing host in WebSocket URL".to_string());
+        }
+        let hdr = if port == 80 {
+            host_part.to_string()
+        } else {
+            format!("{}:{}", host_part, port)
+        };
+        (host_part.to_string(), port, hdr)
+    } else {
+        (authority.to_string(), 80, authority.to_string())
+    };
+
+    Ok((host, port, host_header, path_and_query))
+}
+
+fn write_ws_client_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8]) -> io::Result<()> {
+    let mask = next_mask_bytes();
+    let len = payload.len();
+    let mut frame = Vec::with_capacity(14 + len);
+    frame.push(0x80 | (opcode & 0x0F));
+    if len <= 125 {
+        frame.push(0x80 | (len as u8));
+    } else if len <= 65535 {
+        frame.push(0x80 | 126);
+        frame.extend_from_slice(&(len as u16).to_be_bytes());
+    } else {
+        frame.push(0x80 | 127);
+        frame.extend_from_slice(&(len as u64).to_be_bytes());
+    }
+    frame.extend_from_slice(&mask);
+    for (i, b) in payload.iter().enumerate() {
+        frame.push(*b ^ mask[i & 3]);
+    }
+    stream.write_all(&frame)?;
+    stream.flush()
+}
+
+fn stop_ws_client_locked(slot: &mut Option<ActiveWsClient>) {
+    if let Some(active) = slot.take() {
+        active.running.store(false, Ordering::SeqCst);
+        let _ = active.tx.try_send(ClientOutbound::Close);
+        if let Ok(guard) = active.stream.lock() {
+            if let Some(s) = guard.as_ref() {
+                let _ = s.shutdown(Shutdown::Both);
+            }
+        }
+    }
+}
+
+pub fn close_ws_client(target_id: Option<u64>) {
+    if let Ok(mut guard) = ws_client_slot().lock() {
+        let should_close = match (target_id, guard.as_ref()) {
+            (None, Some(_)) => true,
+            (Some(id), Some(active)) => active.id == id,
+            _ => false,
+        };
+        if should_close {
+            stop_ws_client_locked(&mut guard);
+        }
+    }
+}
+
+pub fn send_ws_client(id: u64, data: String) -> Result<(), String> {
+    let tx = {
+        let guard = ws_client_slot()
+            .lock()
+            .map_err(|_| "ws client lock poisoned".to_string())?;
+        match guard.as_ref() {
+            Some(active) if active.id == id && active.running.load(Ordering::Acquire) => {
+                active.tx.clone()
+            }
+            _ => return Err("WebSocket is not open".to_string()),
+        }
+    };
+    tx.try_send(ClientOutbound::Text(data))
+        .map_err(|_| "WebSocket send queue full or closed".to_string())
+}
+
+pub fn start_ws_client(
+    url: String,
+    emit: impl Fn(WsClientEvent) + Send + Sync + 'static,
+) -> Result<u64, String> {
+    let (host, port, host_header, path_and_query) = parse_ws_url(&url)?;
+    let id = NEXT_WS_CLIENT_ID.fetch_add(1, Ordering::Relaxed);
+    let running = Arc::new(AtomicBool::new(true));
+    let (tx, rx) = mpsc::sync_channel::<ClientOutbound>(PEER_QUEUE_CAP);
+    let stream_slot: Arc<Mutex<Option<TcpStream>>> = Arc::new(Mutex::new(None));
+
+    {
+        let mut guard = ws_client_slot()
+            .lock()
+            .map_err(|_| "ws client lock poisoned".to_string())?;
+        stop_ws_client_locked(&mut guard);
+        *guard = Some(ActiveWsClient {
+            id,
+            running: running.clone(),
+            tx: tx.clone(),
+            stream: stream_slot.clone(),
+        });
+    }
+
+    let emit = Arc::new(emit);
+    std::thread::spawn(move || {
+        let close_reason = run_ws_client_loop(
+            id,
+            &host,
+            port,
+            &host_header,
+            &path_and_query,
+            running.clone(),
+            tx,
+            rx,
+            stream_slot.clone(),
+            emit.clone(),
+        );
+        running.store(false, Ordering::SeqCst);
+        if let Ok(mut guard) = stream_slot.lock() {
+            if let Some(s) = guard.take() {
+                let _ = s.shutdown(Shutdown::Both);
+            }
+        }
+        if let Ok(mut guard) = ws_client_slot().lock() {
+            if guard.as_ref().map(|a| a.id) == Some(id) {
+                *guard = None;
+            }
+        }
+        emit(WsClientEvent {
+            id,
+            kind: "close".to_string(),
+            data: None,
+            reason: close_reason,
+        });
+    });
+
+    Ok(id)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_ws_client_loop(
+    id: u64,
+    host: &str,
+    port: u16,
+    host_header: &str,
+    path_and_query: &str,
+    running: Arc<AtomicBool>,
+    tx: mpsc::SyncSender<ClientOutbound>,
+    rx: mpsc::Receiver<ClientOutbound>,
+    stream_slot: Arc<Mutex<Option<TcpStream>>>,
+    emit: Arc<dyn Fn(WsClientEvent) + Send + Sync>,
+) -> Option<String> {
+    let addrs: Vec<_> = match (host, port).to_socket_addrs() {
+        Ok(it) => it.collect(),
+        Err(e) => return Some(format!("DNS resolve failed: {}", e)),
+    };
+    if addrs.is_empty() {
+        return Some("DNS resolved no addresses".to_string());
+    }
+
+    let mut connected: Option<TcpStream> = None;
+    let mut last_err: Option<String> = None;
+    for addr in addrs {
+        if !running.load(Ordering::Acquire) {
+            return None;
+        }
+        match TcpStream::connect_timeout(&addr, Duration::from_secs(6)) {
+            Ok(s) => {
+                connected = Some(s);
+                break;
+            }
+            Err(e) => {
+                last_err = Some(e.to_string());
+            }
+        }
+    }
+
+    let mut stream = match connected {
+        Some(s) => s,
+        None => {
+            return Some(format!(
+                "TCP connect failed: {}",
+                last_err.unwrap_or_else(|| "unreachable".to_string())
+            ));
+        }
+    };
+
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(6)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(6)));
+
+    if let Ok(cloned) = stream.try_clone() {
+        if let Ok(mut guard) = stream_slot.lock() {
+            *guard = Some(cloned);
+        }
+    }
+
+    let ws_key = next_ws_key_b64();
+    let req = format!(
+        "GET {path} HTTP/1.1\r\n\
+         Host: {host}\r\n\
+         Upgrade: websocket\r\n\
+         Connection: Upgrade\r\n\
+         Sec-WebSocket-Key: {key}\r\n\
+         Sec-WebSocket-Version: 13\r\n\
+         User-Agent: KuroCatDuo\r\n\r\n",
+        path = path_and_query,
+        host = host_header,
+        key = ws_key,
+    );
+    if let Err(e) = stream.write_all(req.as_bytes()).and_then(|_| stream.flush()) {
+        return Some(format!("Handshake write failed: {}", e));
+    }
+
+    let mut reader = BufReader::new(match stream.try_clone() {
+        Ok(s) => s,
+        Err(e) => return Some(format!("Socket clone failed: {}", e)),
+    });
+    let mut status_line = String::new();
+    if let Err(e) = reader.read_line(&mut status_line) {
+        return Some(format!("Handshake read failed: {}", e));
+    }
+    if !status_line.contains(" 101") {
+        return Some(format!("Unexpected HTTP status: {}", status_line.trim()));
+    }
+
+    let expected_accept = ws_accept_key(&ws_key);
+    let mut got_accept = false;
+    for _ in 0..64 {
+        let mut line = String::new();
+        match reader.read_line(&mut line) {
+            Ok(0) => return Some("Connection closed during handshake".to_string()),
+            Ok(_) => {}
+            Err(e) => return Some(format!("Handshake header error: {}", e)),
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = trimmed.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("sec-websocket-accept")
+                && v.trim() == expected_accept
+            {
+                got_accept = true;
+            }
+        }
+    }
+    if !got_accept {
+        return Some("Invalid Sec-WebSocket-Accept header".to_string());
+    }
+
+    if !running.load(Ordering::Acquire) {
+        return None;
+    }
+
+    let _ = reader
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(20)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+
+    let writer_running = running.clone();
+    std::thread::spawn(move || {
+        while writer_running.load(Ordering::Acquire) {
+            match rx.recv_timeout(Duration::from_secs(15)) {
+                Ok(ClientOutbound::Text(text)) => {
+                    if write_ws_client_frame(&mut stream, 0x1, text.as_bytes()).is_err() {
+                        break;
+                    }
+                }
+                Ok(ClientOutbound::Pong(payload)) => {
+                    if write_ws_client_frame(&mut stream, 0xA, &payload).is_err() {
+                        break;
+                    }
+                }
+                Ok(ClientOutbound::Close) => {
+                    let _ = write_ws_client_frame(&mut stream, 0x8, &[]);
+                    break;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        let _ = stream.shutdown(Shutdown::Both);
+    });
+
+    emit(WsClientEvent {
+        id,
+        kind: "open".to_string(),
+        data: None,
+        reason: None,
+    });
+
+    let mut reason: Option<String> = None;
+    while running.load(Ordering::Acquire) {
+        match read_ws_frame(&mut reader) {
+            Ok(Some((0x1, payload))) => {
+                if let Ok(text) = String::from_utf8(payload) {
+                    emit(WsClientEvent {
+                        id,
+                        kind: "message".to_string(),
+                        data: Some(text),
+                        reason: None,
+                    });
+                }
+            }
+            Ok(Some((0x9, payload))) => {
+                let _ = tx.try_send(ClientOutbound::Pong(payload));
+            }
+            Ok(Some((0x8, _))) => break,
+            Ok(Some(_)) => {}
+            Ok(None) => break,
+            Err(err)
+                if err.kind() == io::ErrorKind::WouldBlock
+                    || err.kind() == io::ErrorKind::TimedOut =>
+            {
+                continue;
+            }
+            Err(err) => {
+                reason = Some(err.to_string());
+                break;
+            }
+        }
+    }
+
+    let _ = tx.try_send(ClientOutbound::Close);
+    reason
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -996,8 +1432,11 @@ mod tests {
         s
     }
 
+    static TEST_HOST_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn two_peers_join_and_relay_messages_over_lan_host() {
+        let _guard = TEST_HOST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let probe = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = probe.local_addr().unwrap().port();
         drop(probe);
@@ -1043,6 +1482,72 @@ mod tests {
 
         drop(c1);
         drop(c2);
+        shutdown_cowork_host();
+    }
+
+    #[test]
+    fn parses_ws_client_urls_including_ipv6_and_query() {
+        assert_eq!(
+            parse_ws_url("ws://ddns.lovefxyo.eu.org:27423/?room=r_abc").unwrap(),
+            (
+                "ddns.lovefxyo.eu.org".to_string(),
+                27423,
+                "ddns.lovefxyo.eu.org:27423".to_string(),
+                "/?room=r_abc".to_string()
+            )
+        );
+        assert_eq!(
+            parse_ws_url("ws://[2408:8220::1]:27423?room=r_1").unwrap(),
+            (
+                "2408:8220::1".to_string(),
+                27423,
+                "[2408:8220::1]:27423".to_string(),
+                "/?room=r_1".to_string()
+            )
+        );
+        assert!(parse_ws_url("wss://example.com").is_err());
+    }
+
+    #[test]
+    fn native_ws_client_connects_and_receives_welcome() {
+        let _guard = TEST_HOST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+
+        sync_cowork_host(true, port, "NATIVE1");
+        std::thread::sleep(Duration::from_millis(60));
+
+        let (ev_tx, ev_rx) = mpsc::channel::<WsClientEvent>();
+        let id = start_ws_client(
+            format!("ws://127.0.0.1:{}/?room=NATIVE1", port),
+            move |ev| {
+                let _ = ev_tx.send(ev);
+            },
+        )
+        .expect("start_ws_client should spawn");
+
+        let open_ev = ev_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(open_ev.id, id);
+        assert_eq!(open_ev.kind, "open");
+
+        send_ws_client(
+            id,
+            r#"{"type":"join","room":"NATIVE1","peerId":"p-native"}"#.to_string(),
+        )
+        .expect("send_ws_client should succeed");
+
+        let msg_ev = ev_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(msg_ev.id, id);
+        assert_eq!(msg_ev.kind, "message");
+        let parsed: Value = serde_json::from_str(msg_ev.data.as_deref().unwrap()).unwrap();
+        assert_eq!(parsed["type"], "welcome");
+        assert_eq!(parsed["peerCount"], 1);
+
+        close_ws_client(Some(id));
+        let close_ev = ev_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(close_ev.kind, "close");
+
         shutdown_cowork_host();
     }
 }

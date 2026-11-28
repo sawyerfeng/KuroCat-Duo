@@ -1,3 +1,5 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import type { CatSkinConfig } from './catSkins';
 import type { KeyboardOrientation, TailKeyMode } from './catEngine';
 import type { KeyboardLayoutId } from './keyboardLayout';
@@ -414,11 +416,204 @@ function buildSocketUrl(
   }
 }
 
+interface CoworkSocketTransport {
+  onopen: (() => void) | null;
+  onmessage: ((data: string) => void) | null;
+  onerror: (() => void) | null;
+  onclose: ((reason?: string) => void) | null;
+  isOpen(): boolean;
+  isClosed(): boolean;
+  send(data: string): void;
+  close(): void;
+}
+
+interface NativeWsEventPayload {
+  id: number;
+  kind: 'open' | 'message' | 'close';
+  data?: string;
+  reason?: string;
+}
+
+const nativeWsRegistry = new Map<number, TauriNativeWsTransport>();
+const nativeWsPendingEvents = new Map<number, NativeWsEventPayload[]>();
+let nativeWsListenerReady: Promise<void> | null = null;
+
+function isTauriDesktopRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+function ensureNativeWsListener(): Promise<void> {
+  if (!nativeWsListenerReady) {
+    nativeWsListenerReady = listen<NativeWsEventPayload>('kuro-cowork-ws', (ev) => {
+      const payload = ev.payload;
+      if (!payload || typeof payload.id !== 'number') return;
+      const target = nativeWsRegistry.get(payload.id);
+      if (target) {
+        target.handleNativeEvent(payload);
+      } else {
+        const queue = nativeWsPendingEvents.get(payload.id) ?? [];
+        queue.push(payload);
+        nativeWsPendingEvents.set(payload.id, queue);
+      }
+    })
+      .then(() => undefined)
+      .catch(() => {
+        nativeWsListenerReady = null;
+      });
+  }
+  return nativeWsListenerReady;
+}
+
+class BrowserWebSocketTransport implements CoworkSocketTransport {
+  public onopen: (() => void) | null = null;
+  public onmessage: ((data: string) => void) | null = null;
+  public onerror: (() => void) | null = null;
+  public onclose: ((reason?: string) => void) | null = null;
+  private readonly ws: WebSocket;
+
+  constructor(url: string) {
+    this.ws = new WebSocket(url);
+    this.ws.onopen = () => this.onopen?.();
+    this.ws.onmessage = (ev) => {
+      if (typeof ev.data === 'string') {
+        this.onmessage?.(ev.data);
+      }
+    };
+    this.ws.onerror = () => this.onerror?.();
+    this.ws.onclose = (ev) => {
+      const reason = ev.reason || (ev.code ? `code ${ev.code}` : undefined);
+      this.onclose?.(reason);
+    };
+  }
+
+  public isOpen(): boolean {
+    return this.ws.readyState === WebSocket.OPEN;
+  }
+
+  public isClosed(): boolean {
+    return this.ws.readyState === WebSocket.CLOSED;
+  }
+
+  public send(data: string): void {
+    if (this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(data);
+    }
+  }
+
+  public close(): void {
+    this.onopen = null;
+    this.onmessage = null;
+    this.onerror = null;
+    this.onclose = null;
+    try {
+      this.ws.close();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+class TauriNativeWsTransport implements CoworkSocketTransport {
+  public onopen: (() => void) | null = null;
+  public onmessage: ((data: string) => void) | null = null;
+  public onerror: (() => void) | null = null;
+  public onclose: ((reason?: string) => void) | null = null;
+  private connId: number | null = null;
+  private state: 'connecting' | 'open' | 'closed' = 'connecting';
+  private closedByCaller = false;
+
+  constructor(url: string) {
+    void this.start(url);
+  }
+
+  private async start(url: string): Promise<void> {
+    try {
+      await ensureNativeWsListener();
+      if (this.closedByCaller) return;
+      const id = await invoke<number>('cowork_ws_connect', { url });
+      if (this.closedByCaller) {
+        nativeWsPendingEvents.delete(id);
+        void invoke('cowork_ws_close', { id }).catch(() => {});
+        return;
+      }
+      this.connId = id;
+      nativeWsRegistry.set(id, this);
+      const buffered = nativeWsPendingEvents.get(id);
+      if (buffered) {
+        nativeWsPendingEvents.delete(id);
+        for (const ev of buffered) {
+          this.handleNativeEvent(ev);
+          if (this.state === 'closed') break;
+        }
+      }
+    } catch (err) {
+      if (this.closedByCaller) return;
+      this.state = 'closed';
+      this.onerror?.();
+      this.onclose?.(err instanceof Error ? err.message : String(err || 'connect_failed'));
+    }
+  }
+
+  public handleNativeEvent(ev: NativeWsEventPayload): void {
+    if (this.closedByCaller || this.state === 'closed') return;
+    if (ev.kind === 'open') {
+      this.state = 'open';
+      this.onopen?.();
+    } else if (ev.kind === 'message') {
+      if (typeof ev.data === 'string') {
+        this.onmessage?.(ev.data);
+      }
+    } else if (ev.kind === 'close') {
+      this.state = 'closed';
+      if (this.connId !== null) {
+        nativeWsRegistry.delete(this.connId);
+      }
+      this.onclose?.(ev.reason);
+    }
+  }
+
+  public isOpen(): boolean {
+    return this.state === 'open';
+  }
+
+  public isClosed(): boolean {
+    return this.state === 'closed';
+  }
+
+  public send(data: string): void {
+    if (this.state !== 'open' || this.connId === null) return;
+    void invoke('cowork_ws_send', { id: this.connId, data }).catch(() => {});
+  }
+
+  public close(): void {
+    this.closedByCaller = true;
+    this.state = 'closed';
+    this.onopen = null;
+    this.onmessage = null;
+    this.onerror = null;
+    this.onclose = null;
+    if (this.connId !== null) {
+      const id = this.connId;
+      this.connId = null;
+      nativeWsRegistry.delete(id);
+      nativeWsPendingEvents.delete(id);
+      void invoke('cowork_ws_close', { id }).catch(() => {});
+    }
+  }
+}
+
+function openCoworkTransport(fullUrl: string): CoworkSocketTransport {
+  if (isTauriDesktopRuntime() && /^ws:\/\//i.test(fullUrl)) {
+    return new TauriNativeWsTransport(fullUrl);
+  }
+  return new BrowserWebSocketTransport(fullUrl);
+}
+
 export class CoWorkClient {
   private readonly callbacks: CoworkClientCallbacks;
   private peerId = createEphemeralPeerId();
   private readonly sanitizer = new PrivacyInputSanitizer();
-  private ws: WebSocket | null = null;
+  private ws: CoworkSocketTransport | null = null;
   private cryptoSession: RoomCryptoSession | null = null;
   private connectGen = 0;
   private config: CoworkConnectionConfig | null = null;
@@ -459,7 +654,7 @@ export class CoWorkClient {
 
   public updateProfile(profile: CoworkPeerProfile): void {
     this.localProfile = profile;
-    if (this.peerConnected && this.ws && this.ws.readyState === WebSocket.OPEN) {
+    if (this.peerConnected && this.ws && this.ws.isOpen()) {
       this.sendEncrypted({
         type: 'profile',
         nickname: profile.nickname,
@@ -491,7 +686,7 @@ export class CoWorkClient {
       room !== this.activeRoom ||
       prev.mode !== next.mode;
 
-    if (endpointChanged || !this.ws || this.ws.readyState === WebSocket.CLOSED) {
+    if (endpointChanged || !this.ws || this.ws.isClosed()) {
       this.activeBaseUrl = baseUrl;
       this.activeRoom = room;
       this.reconnectAttempts = 0;
@@ -523,7 +718,7 @@ export class CoWorkClient {
     nx?: number;
     ny?: number;
   }): void {
-    if (!this.peerConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.peerConnected || !this.ws || !this.ws.isOpen()) return;
     const mask = this.config ? this.config.privacyMask !== false : true;
     const sanitized = this.sanitizer.sanitize(ev, mask);
     if (!sanitized) return;
@@ -531,17 +726,17 @@ export class CoWorkClient {
   }
 
   public sendPrivacy(active: boolean): void {
-    if (!this.peerConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.peerConnected || !this.ws || !this.ws.isOpen()) return;
     this.sendEncrypted({ type: 'privacy', active: Boolean(active) });
   }
 
   public sendInteract(action: CoworkInteractAction): void {
-    if (!this.peerConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.peerConnected || !this.ws || !this.ws.isOpen()) return;
     this.sendEncrypted({ type: 'interact', action });
   }
 
   public sendBubble(bubble: CoworkBubbleEvent): void {
-    if (!this.peerConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.peerConnected || !this.ws || !this.ws.isOpen()) return;
     const text = bubble.text.trim().slice(0, 80);
     if (!text) return;
     this.sendEncrypted({
@@ -554,7 +749,7 @@ export class CoWorkClient {
   }
 
   public sendPomo(pomo: CoworkPomoEvent): void {
-    if (!this.peerConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.peerConnected || !this.ws || !this.ws.isOpen()) return;
     this.sendEncrypted({
       type: 'pomo',
       state: pomo.state,
@@ -578,9 +773,9 @@ export class CoWorkClient {
       if (!room) {
         return { baseUrl: null, room: '', error: 'room_required' };
       }
-      const checked = buildSocketUrl(cfg.relayUrl, '');
+      const checked = buildSocketUrl(cfg.relayUrl, '', 27423);
       if (!checked) return { baseUrl: null, room, error: 'invalid_url' };
-      return { baseUrl: cfg.relayUrl.trim(), room };
+      return { baseUrl: checked, room };
     }
     if (cfg.mode === 'lan_host') {
       const port = cfg.lanPort >= 1024 ? cfg.lanPort : 27422;
@@ -678,9 +873,9 @@ export class CoWorkClient {
       return;
     }
 
-    let ws: WebSocket;
+    let ws: CoworkSocketTransport;
     try {
-      ws = new WebSocket(fullUrl);
+      ws = openCoworkTransport(fullUrl);
     } catch {
       this.emitStatus({
         state: 'error',
@@ -706,17 +901,17 @@ export class CoWorkClient {
         peerId: this.peerId,
       });
       this.heartbeatTimer = window.setInterval(() => {
-        if (this.ws === ws && ws.readyState === WebSocket.OPEN) {
+        if (this.ws === ws && ws.isOpen()) {
           this.sendRaw({ type: 'ping', ts: Date.now() });
         }
       }, 20_000);
     };
 
-    ws.onmessage = (event) => {
-      if (this.ws !== ws || typeof event.data !== 'string') return;
+    ws.onmessage = (rawData) => {
+      if (this.ws !== ws || typeof rawData !== 'string') return;
       let msg: Record<string, unknown>;
       try {
-        msg = JSON.parse(event.data);
+        msg = JSON.parse(rawData);
       } catch {
         return;
       }
@@ -727,7 +922,7 @@ export class CoWorkClient {
       // Handled cleanly in onclose
     };
 
-    ws.onclose = () => {
+    ws.onclose = (reason) => {
       if (this.ws !== ws) return;
       this.ws = null;
       this.clearTimers();
@@ -744,7 +939,7 @@ export class CoWorkClient {
             room: this.activeRoom,
             peerConnected: false,
             peerName: '',
-            detail: 'reconnecting',
+            detail: reason ? `reconnecting: ${reason}` : 'reconnecting',
           });
           this.scheduleReconnect();
         }
@@ -782,7 +977,7 @@ export class CoWorkClient {
     });
   }
 
-  private async handleMessage(msg: Record<string, unknown>, originWs: WebSocket): Promise<void> {
+  private async handleMessage(msg: Record<string, unknown>, originWs: CoworkSocketTransport): Promise<void> {
     if (this.ws !== originWs) return;
     const kind = String(msg.type || '');
     const mode = this.config?.mode ?? 'relay';
@@ -938,7 +1133,7 @@ export class CoWorkClient {
   private sendEncrypted(payload: Record<string, unknown>): void {
     const ws = this.ws;
     const session = this.cryptoSession;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (!ws || !ws.isOpen()) return;
     if (!session || !session.e2eeEnabled) {
       this.sendRaw(payload);
       return;
@@ -946,7 +1141,7 @@ export class CoWorkClient {
     void session
       .seal(payload)
       .then((sealed) => {
-        if (this.ws === ws && ws.readyState === WebSocket.OPEN) {
+        if (this.ws === ws && ws.isOpen()) {
           this.sendRaw(sealed);
         }
       })
@@ -954,7 +1149,7 @@ export class CoWorkClient {
   }
 
   private sendRaw(obj: Record<string, unknown>): void {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.ws || !this.ws.isOpen()) return;
     try {
       this.ws.send(JSON.stringify(obj));
     } catch {

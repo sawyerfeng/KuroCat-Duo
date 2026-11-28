@@ -859,6 +859,23 @@ fn cowork_action(app: AppHandle, payload: serde_json::Value) {
 }
 
 #[tauri::command]
+fn cowork_ws_connect(app: AppHandle, url: String) -> Result<u64, String> {
+    cowork_host::start_ws_client(url, move |ev| {
+        let _ = app.emit_to("main", "kuro-cowork-ws", ev);
+    })
+}
+
+#[tauri::command]
+fn cowork_ws_send(id: u64, data: String) -> Result<(), String> {
+    cowork_host::send_ws_client(id, data)
+}
+
+#[tauri::command]
+fn cowork_ws_close(id: Option<u64>) {
+    cowork_host::close_ws_client(id);
+}
+
+#[tauri::command]
 fn get_mcp_config() -> String {
     let exe = std::env::current_exe()
         .map(|p| p.to_string_lossy().to_string())
@@ -6196,6 +6213,9 @@ pub fn run() {
             get_cowork_status,
             cowork_report_status,
             cowork_action,
+            cowork_ws_connect,
+            cowork_ws_send,
+            cowork_ws_close,
             get_admin_status,
             diagnose_macos_input,
             restart_as_admin,

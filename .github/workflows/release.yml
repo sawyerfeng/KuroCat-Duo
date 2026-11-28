@@ -124,8 +124,9 @@ jobs:
           fi
           APP_PATH="src-tauri/target/universal-apple-darwin/release/bundle/macos/KuroCatDuo.app"
           test -d "$APP_PATH"
-          echo "=== Verify macOS minimum version & Universal slices ==="
+          echo "=== Verify macOS minimum version, ATS & Universal slices ==="
           plutil -p "$APP_PATH/Contents/Info.plist" | grep -i MinimumSystemVersion || true
+          plutil -p "$APP_PATH/Contents/Info.plist" | grep -A3 -i NSAppTransportSecurity
           lipo -info "$APP_PATH/Contents/MacOS/KuroCatDuo"
           otool -arch x86_64 -l "$APP_PATH/Contents/MacOS/KuroCatDuo" | grep -A4 -E "LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX" || true
           otool -arch arm64 -l "$APP_PATH/Contents/MacOS/KuroCatDuo" | grep -A4 -E "LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX" || true
