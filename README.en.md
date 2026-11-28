@@ -33,7 +33,7 @@
   <img src="docs/cowork-demo-2d.webp" alt="KuroCat Duo 2D Live Co-Working Recording" width="564" />
   <br />
   <sub>
-    Transparent click-through overlay over a code editor: pure solo 2D Black Cat (420×440, zero waiting clutter) → partner joins via E2EE & auto-expands to one shared keyboard → typing together → synchronized Pomodoro with headsets → cross-screen head petting → password privacy eye-cover sync → partner leaves & auto-shrinks back to solo
+    Transparent click-through overlay over a code editor: pure solo 2D Black Cat (420×440, zero waiting clutter) → partner joins via E2EE &amp; auto-expands to one shared keyboard + symmetric dual mice → simultaneous mouse clicks &amp; typing → synchronized Pomodoro with headsets → cross-screen petting → privacy eye-cover → partner leaves &amp; auto-shrinks back to solo
   </sub>
 </div>
 
@@ -52,7 +52,7 @@
 Built on top of KuroCat v5.1.3 (3D/2D transparent desktop pet, 6 cat breeds + BigFish, password privacy guard, MCP AI customizer, OBS source, purr & typing SFX), **KuroCat Duo** adds seamless two-person co-working:
 
 - **Solo When Alone, Dual Automatically**: Keep Co-Work enabled in the background. When nobody else is in your room, the window stays in standard compact single-pet mode (`420 × 440`). The moment your partner opens KuroCat and joins, the window smoothly expands so both pets sit together — and shrinks right back when they leave.
-- **Compact Shared Single Keyboard (Default, `564px`) & Dual-Keyboard Toggle**: Two pets sit shoulder-to-shoulder behind one shared keyboard (33% narrower than two keyboards) with synchronized keycap presses and full transparent click-through. You can also toggle back to 2 separate keyboards in the Co-Work tab.
+- **Compact Shared Single Keyboard + Symmetric Dual Mice (Default, `564px`) & Dual-Keyboard Toggle**: Two pets sit shoulder-to-shoulder behind one centered keyboard (33% narrower than two keyboards) with **symmetric left & right mice** (your cat uses the left mouse with its left paw; your partner's cat uses a dedicated right-side mouse with its right paw — zero arm crossing when both move/click at once!). You can also switch to 2 separate keyboards in the Co-Work tab.
 - **Full 3D / 2D / BigFish / Custom MCP Skin Sync**: Mix and match render modes freely; custom MCP-created skins sync automatically over the encrypted channel.
 - **Co-Working Interactions**: Cross-screen head-petting/booping/nudging, synchronized 25m focus / 5m break Pomodoro timer (both cats put on glowing headsets), quick status bubbles, and optional AI companion bubble sharing.
 - **Privacy-First & Zero-Knowledge E2EE**:
