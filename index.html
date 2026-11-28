@@ -16,6 +16,18 @@
       <div id="peer-pet-slot" class="pet-slot peer-slot hidden">
         <canvas id="peer-canvas" class="peer-canvas"></canvas>
         <canvas id="peer-canvas-3d" class="peer-canvas hidden"></canvas>
+        <div id="peer-interact-dock" class="peer-interact-dock hidden" role="toolbar" aria-label="Quick Interactions">
+          <button class="peer-dock-btn" data-peer-act="pet" type="button" data-i18n-title="cowork.btn_pet_peer" title="摸摸 TA 的猫">🐾</button>
+          <button class="peer-dock-btn" data-peer-act="highfive_offer" id="btn-peer-dock-highfive" type="button" data-i18n-title="cowork.btn_highfive" title="举爪击掌">✋</button>
+          <button class="peer-dock-btn" data-peer-act="feed_fish" type="button" data-i18n-title="cowork.btn_feed_fish" title="喂小鱼干">🐟</button>
+          <button class="peer-dock-btn" data-peer-act="feed_coffee" type="button" data-i18n-title="cowork.btn_feed_coffee" title="碰杯喝水">☕</button>
+          <button class="peer-dock-btn" data-peer-act="celebrate" type="button" data-i18n-title="cowork.btn_celebrate" title="撒花庆祝">🎉</button>
+          <button class="peer-dock-btn" data-peer-act="wake" type="button" data-i18n-title="cowork.btn_wake_peer" title="戳醒 TA">⚡</button>
+        </div>
+        <button id="peer-highfive-cta" class="peer-highfive-cta hidden" type="button">
+          <span class="peer-highfive-cta-icon" aria-hidden="true">✋</span>
+          <span id="peer-highfive-cta-text" data-i18n="cowork.highfive_cta">击掌!</span>
+        </button>
         <div id="peer-bubble" class="agent-bubble peer-bubble hidden" role="status" aria-live="polite"></div>
         <div id="peer-waiting" class="peer-waiting hidden">
           <div class="peer-waiting-title" id="peer-waiting-title">等待队友加入…</div>
@@ -238,7 +250,7 @@
       </button>
       <button class="menu-item" data-action="check-update" id="btn-check-update">
         <span id="update-btn-label">检查更新</span>
-        <span class="menu-hint" id="update-hint">v1.0.1</span>
+        <span class="menu-hint" id="update-hint">v1.0.2</span>
       </button>
       <button class="menu-item danger" data-action="quit">
         <span data-i18n="menu.quit">退出 KuroCatDuo</span>

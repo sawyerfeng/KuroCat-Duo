@@ -3186,13 +3186,20 @@ export class KuroCatEngine3D {
       this.pokeAnnoy(0.32);
     }
 
-    const useTail =
+    const rawUseTail =
       this.tailKeyMode === 'custom'
         ? this.tailKeyIdSet.has(k.spec.id)
         : !this.isCross &&
           this.tailKeyMode !== 'off' &&
-          (this.desk.isRightEdgeTailKey(k.spec.id) ||
-            (this.tailKeyMode === 'smart' && (k.spec.id === 'space' || k.spec.id === 'enter')));
+          (this.coworkSharedPose === 'left'
+            ? k.x <= -0.82 || (this.tailKeyMode === 'smart' && k.spec.id === 'space' && k.x <= 0.08)
+            : this.desk.isRightEdgeTailKey(k.spec.id) ||
+              (this.tailKeyMode === 'smart' && (k.spec.id === 'space' || k.spec.id === 'enter')));
+    // Never whip tail across the partner cat's body in shared single-keyboard mode
+    const useTail =
+      rawUseTail &&
+      (this.coworkSharedPose === 'solo' ||
+        (this.coworkSharedPose === 'left' ? k.x <= 0.05 : k.x >= -0.05));
     if (useTail) {
       this.triggerTailKey(k.spec.id, k.spec.bubble || k.spec.label || k.spec.id);
       return;
@@ -4561,6 +4568,7 @@ export class KuroCatEngine3D {
     const attached = this.tmpTailAttached;
     const loose = this.tmpTailLoose;
     const tmpTail = this.tmpTailScratch;
+    const tailSign = this.coworkSharedPose === 'left' ? -1 : 1;
     this.catRoot.updateMatrixWorld(false);
     for (let i = 0; i < this.tailRestPts.length; i++) {
       const w = i / (this.tailRestPts.length - 1);
@@ -4572,7 +4580,7 @@ export class KuroCatEngine3D {
       }
       if (scruff > 0.01) {
         tmpTail.copy(this.tailScruffPts[i]);
-        tmpTail.x += this.scruffSwing * 0.48 * w * scruff;
+        tmpTail.x += this.scruffSwing * 0.48 * w * scruff * tailSign;
         pt.lerp(tmpTail, scruff);
       }
       if (this.tailRecoil > 0.01) {
@@ -4587,6 +4595,9 @@ export class KuroCatEngine3D {
       }
       pt.x += Math.sin(this.tailPhase * 1.5 + i * 0.68) * 0.045 * w * tailSway;
       pt.y += Math.sin(this.tailPhase * 1.25 + i * 0.85) * 0.05 * w * w * tailSway;
+      if (tailSign < 0) {
+        pt.x = -pt.x;
+      }
       this.attachLocal(pt, attached);
       loose.copy(pt).add(this.catRoot.position);
       pt.lerpVectors(attached, loose, smoothstep(0.1, 0.7, w));
@@ -4596,10 +4607,10 @@ export class KuroCatEngine3D {
       const tipWorld = this.desk.keyTopWorld(this.tailTap.keyId, this.tailTap.tip);
       tipWorld.y += this.tailTap.hover + 0.045;
       const root = this.tailCurve.points[0];
-      this.tmpTailPath[0].set(root.x + 0.36, 0.28, root.z + 0.22);
-      this.tmpTailPath[1].set(tipWorld.x + 0.36, 0.30, mix(root.z, tipWorld.z, 0.52));
-      this.tmpTailPath[2].set(tipWorld.x + 0.26, 0.32, tipWorld.z - 0.06);
-      this.tmpTailPath[3].set(tipWorld.x + 0.12, mix(0.32, tipWorld.y + 0.02, 0.5), tipWorld.z + 0.02);
+      this.tmpTailPath[0].set(root.x + tailSign * 0.36, 0.28, root.z + 0.22);
+      this.tmpTailPath[1].set(tipWorld.x + tailSign * 0.36, 0.30, mix(root.z, tipWorld.z, 0.52));
+      this.tmpTailPath[2].set(tipWorld.x + tailSign * 0.26, 0.32, tipWorld.z - 0.06);
+      this.tmpTailPath[3].set(tipWorld.x + tailSign * 0.12, mix(0.32, tipWorld.y + 0.02, 0.5), tipWorld.z + 0.02);
       for (let i = 1; i < this.tailCurve.points.length; i++) {
         const dst = i - 1 < 4 ? this.tmpTailPath[i - 1] : tipWorld;
         this.tailCurve.points[i].lerp(dst, this.tailTap.reach);

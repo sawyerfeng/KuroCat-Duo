@@ -892,16 +892,23 @@ export class KuroCatEngine {
     now: number,
   ): boolean {
     if (this.tailKeyMode === 'off') return false;
+    // In shared single-keyboard mode, keep each cat's tail on its own side so it never clips into the partner!
+    if (this.coworkSharedPose === 'left' && targetPoint.x > this.kbCenterX + this.kbWidth * 0.06) {
+      return false;
+    }
+    if (this.coworkSharedPose === 'right' && targetPoint.x < this.kbCenterX - this.kbWidth * 0.06) {
+      return false;
+    }
     if (this.tailKeyMode === 'custom') {
       return this.tailKeyIdSet.has(spec.id);
     }
     if (this.tailKeyMode === 'edge') {
       if (EDGE_PROTECTED_WASD_IDS.has(spec.id)) return false;
-      const edgeThresholdX =
-        this.keyboardLayout === '108'
-          ? this.kbCenterX + this.kbWidth * 0.22
-          : this.kbCenterX + this.kbWidth * 0.34;
-      return targetPoint.x >= edgeThresholdX;
+      const edgeFrac = this.keyboardLayout === '108' ? 0.22 : 0.34;
+      if (this.coworkSharedPose === 'left') {
+        return targetPoint.x <= this.kbCenterX - this.kbWidth * edgeFrac;
+      }
+      return targetPoint.x >= this.kbCenterX + this.kbWidth * edgeFrac;
     }
 
     // 'smart' (第三只手 · 智能忙碌时出尾):
@@ -2192,7 +2199,8 @@ export class KuroCatEngine {
       const clampedTailPt = this.getTailTargetPoint(spec);
       if (!this.catTail.active && this.catTail.reach < 0.08) {
         const hipRight = this.spinePoint(0.84, 0);
-        this.catTail.tipX = hipRight.x + 126;
+        const tailSign = this.coworkSharedPose === 'left' ? -1 : 1;
+        this.catTail.tipX = hipRight.x + 126 * tailSign;
         this.catTail.tipY = hipRight.y - 37;
       }
       this.catTail.active = true;
@@ -4401,24 +4409,26 @@ export class KuroCatEngine {
     const swayAmp = (1.4 + this.typingEnergy * 2.2) * (1 - this.sleepAmount * 0.85);
     const gentleDrift = Math.sin(this.tailDriftPhase) * swayAmp;
     const hipRight = this.spinePoint(0.84, 0);
+    const tailSign = this.coworkSharedPose === 'left' ? -1 : 1;
+    const clampTailX = (x: number): number => Math.max(14, Math.min(this.logicalW - 14, x));
 
-    const startX = hipRight.x + 56;
+    const startX = hipRight.x + 56 * tailSign;
     const startY = hipRight.y - 2 + this.sleepAmount * 14;
-    let restCp1X = startX + 34;
+    let restCp1X = startX + 34 * tailSign;
     let restCp1Y = startY + 4 + gentleDrift * 0.25;
-    let restCp2X = startX + 38;
+    let restCp2X = startX + 38 * tailSign;
     let restCp2Y = startY - 34 + gentleDrift * 0.45;
-    let restEndX = startX + 70 + gentleDrift * 0.35 + tailFlick * 0.4;
+    let restEndX = startX + (70 + gentleDrift * 0.35 + tailFlick * 0.4) * tailSign;
     let restEndY = startY - 35 + gentleDrift + tailFlick + curiousTwitch;
 
     // Sleepy cozy curl: tucks low and forward beside the cat's hip
     if (this.sleepAmount > 0.01) {
       const sl = this.sleepAmount;
-      const slCp1X = startX + 42;
+      const slCp1X = startX + 42 * tailSign;
       const slCp1Y = startY + 14;
-      const slCp2X = startX + 54;
+      const slCp2X = startX + 54 * tailSign;
       const slCp2Y = startY + 28;
-      const slEndX = startX + 26;
+      const slEndX = startX + 26 * tailSign;
       const slEndY = startY + 26;
       restCp1X += (slCp1X - restCp1X) * sl;
       restCp1Y += (slCp1Y - restCp1Y) * sl;
@@ -4432,11 +4442,11 @@ export class KuroCatEngine {
     if (this.stretchAmount > 0.01) {
       const st = this.stretchAmount;
       const quiver = Math.sin(this.elapsed * 20) * 3.2 * st;
-      restCp1X += (startX + 24 - restCp1X) * st;
+      restCp1X += (startX + 24 * tailSign - restCp1X) * st;
       restCp1Y += (startY - 26 - restCp1Y) * st;
-      restCp2X += (startX + 44 - restCp2X) * st;
+      restCp2X += (startX + 44 * tailSign - restCp2X) * st;
       restCp2Y += (startY - 76 - restCp2Y) * st;
-      restEndX += (startX + 26 + quiver - restEndX) * st;
+      restEndX += (startX + (26 + quiver) * tailSign - restEndX) * st;
       restEndY += (startY - 82 - restEndY) * st;
     }
 
@@ -4444,22 +4454,22 @@ export class KuroCatEngine {
     if (this.scruffAmount > 0.01) {
       const sc = Math.min(1, this.scruffAmount);
       const sw = this.scruffSwing * 36;
-      restCp1X += (startX + 22 + sw * 0.4 - restCp1X) * sc;
+      restCp1X += (startX + 22 * tailSign + sw * 0.4 - restCp1X) * sc;
       restCp1Y += (startY + 20 - restCp1Y) * sc;
-      restCp2X += (startX + 28 + sw * 0.8 - restCp2X) * sc;
+      restCp2X += (startX + 28 * tailSign + sw * 0.8 - restCp2X) * sc;
       restCp2Y += (startY + 42 - restCp2Y) * sc;
-      restEndX += (startX + 18 + sw - restEndX) * sc;
+      restEndX += (startX + 18 * tailSign + sw - restEndX) * sc;
       restEndY += (startY + 52 - restEndY) * sc;
     }
 
     // Tail poke recoil: snaps tightly curled inward toward the hip!
     if (this.tailRecoil > 0.01) {
       const tr = Math.min(1, this.tailRecoil);
-      restCp1X += (startX + 14 - restCp1X) * tr;
+      restCp1X += (startX + 14 * tailSign - restCp1X) * tr;
       restCp1Y += (startY + 12 - restCp1Y) * tr;
-      restCp2X += (startX + 18 - restCp2X) * tr;
+      restCp2X += (startX + 18 * tailSign - restCp2X) * tr;
       restCp2Y += (startY + 22 - restCp2Y) * tr;
-      restEndX += (startX - 4 - restEndX) * tr;
+      restEndX += (startX - 4 * tailSign - restEndX) * tr;
       restEndY += (startY + 18 - restEndY) * tr;
     }
 
@@ -4470,12 +4480,11 @@ export class KuroCatEngine {
     if (thumpBlend > 0.01) {
       const lift = this.thumpLift;
       const lash = this.thumpLash;
-      const maxEdge = this.logicalW - 18;
-      const thCp1X = Math.min(maxEdge, startX + 36);
+      const thCp1X = clampTailX(startX + 36 * tailSign);
       const thCp1Y = startY + 14 - lift * 16;
-      const thCp2X = Math.min(maxEdge, startX + 64 - lift * 10);
+      const thCp2X = clampTailX(startX + (64 - lift * 10) * tailSign);
       const thCp2Y = startY + 24 - lift * 52;
-      const thEndX = Math.min(maxEdge, startX + 78 - lift * 16 + lash * 6);
+      const thEndX = clampTailX(startX + (78 - lift * 16 + lash * 6) * tailSign);
       const thEndY = startY + 30 - lift * 76;
       restCp1X += (thCp1X - restCp1X) * thumpBlend;
       restCp1Y += (thCp1Y - restCp1Y) * thumpBlend;
@@ -4487,18 +4496,21 @@ export class KuroCatEngine {
 
     const patEndX = this.catTail.tipX;
     const patEndY = this.catTail.tipY - this.catTail.hover - 2;
-    const maxEdgeX = this.logicalW - 14;
-    // Near-right keys keep the iconic high swan-neck arch; far-left keys sweep smoothly around the
-    // right hip and glide across the front keyboard deck below the cat's belly (zero body clipping!).
+    // Near-side keys keep the iconic high swan-neck arch; cross-deck keys sweep smoothly around the
+    // outer hip and glide across the front keyboard deck below the cat's belly (zero body clipping!).
     const crossLeft = this.tailCrossLeft;
-    const nearCp1X = Math.min(maxEdgeX, Math.max(startX + 44, patEndX + 32));
+    const nearCp1X = clampTailX(
+      tailSign > 0 ? Math.max(startX + 44, patEndX + 32) : Math.min(startX - 44, patEndX - 32),
+    );
     const nearCp1Y = startY - 12 - this.catTail.hover * 0.35;
-    const nearCp2X = Math.min(maxEdgeX, Math.max(startX + 54, patEndX + 40));
+    const nearCp2X = clampTailX(
+      tailSign > 0 ? Math.max(startX + 54, patEndX + 40) : Math.min(startX - 54, patEndX - 40),
+    );
     const nearCp2Y = Math.min(startY + 24, (startY + patEndY) * 0.5 - 30 - this.catTail.hover * 0.55);
 
-    const farCp1X = Math.min(maxEdgeX, startX + 56);
+    const farCp1X = clampTailX(startX + 56 * tailSign);
     const farCp1Y = startY + 36 - this.catTail.hover * 0.25;
-    const farCp2X = (startX + patEndX) * 0.5 + 24;
+    const farCp2X = (startX + patEndX) * 0.5 + 24 * tailSign;
     const farCp2Y = Math.max(this.kbCenterY - this.kbHeight * 0.34, patEndY - 22 - this.catTail.hover * 0.45);
 
     const patCp1X = nearCp1X + (farCp1X - nearCp1X) * crossLeft;

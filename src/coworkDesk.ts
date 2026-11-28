@@ -28,6 +28,8 @@ export interface CoWorkDeskElements {
   peerSlotEl: HTMLDivElement;
   peerCanvas2d: HTMLCanvasElement;
   peerCanvas3d: HTMLCanvasElement;
+  peerInteractDockEl: HTMLDivElement;
+  peerHighFiveCtaEl: HTMLButtonElement;
   peerBubbleEl: HTMLDivElement;
   peerWaitingEl: HTMLDivElement;
   peerWaitingTitleEl: HTMLDivElement;
@@ -43,6 +45,7 @@ export interface CoWorkDeskHooks {
   getBuiltinCats: () => CatSkinConfig[];
   onInteractPeer: (action: CoworkInteractAction) => void;
   onPeerSharedKey?: (vk: number, down: boolean) => void;
+  onPeerDockVisibilityChange?: (open: boolean) => void;
   onStopPomoRequested: () => void;
   onPomoFocusChanged: (focusing: boolean) => void;
   onPomoCompleted: (wasBreak: boolean) => void;
@@ -97,6 +100,12 @@ export class CoWorkDeskController {
   private currentPeekEdge: PeekEdge = 'none';
   private currentPeekPreview: PeekEdge = 'none';
   private peerHighFiveUntil = 0;
+  private peerHighFiveTimer: number | null = null;
+  private peerDockHovered = false;
+  private peerDockVisible = false;
+  private peerDockHideTimer: number | null = null;
+  private lastReportedDockOpen = false;
+  private peerDockHighFiveBtn: HTMLButtonElement | null = null;
 
   // Shared Pomodoro timer state
   private pomoState: 'idle' | 'start' | 'break' = 'idle';
@@ -107,10 +116,50 @@ export class CoWorkDeskController {
     this.els = els;
     this.hooks = hooks;
     this.peerCanvas3d = els.peerCanvas3d;
+    this.peerDockHighFiveBtn = els.peerInteractDockEl.querySelector<HTMLButtonElement>(
+      '#btn-peer-dock-highfive',
+    );
 
     this.els.pomoStopBtnEl.addEventListener('click', (e) => {
       e.stopPropagation();
       this.hooks.onStopPomoRequested();
+    });
+
+    this.els.peerInteractDockEl.addEventListener('mousedown', (e) => {
+      e.stopPropagation();
+    });
+    this.els.peerInteractDockEl.addEventListener('mouseenter', () => {
+      this.peerDockHovered = true;
+      this.cancelPeerDockHide();
+    });
+    this.els.peerInteractDockEl.addEventListener('mouseleave', () => {
+      this.peerDockHovered = false;
+      this.schedulePeerDockHide(260);
+    });
+    this.els.peerInteractDockEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-peer-act]');
+      if (!btn || !this.enabled || !this.peerConnected) return;
+      const rawAct = btn.dataset.peerAct as CoworkInteractAction | undefined;
+      if (!rawAct) return;
+      btn.classList.add('is-popped');
+      window.setTimeout(() => btn.classList.remove('is-popped'), 160);
+      if (rawAct === 'highfive_offer' && this.isPeerHighFivePending()) {
+        this.setPeerHighFivePending(0);
+        this.hooks.onInteractPeer('highfive_accept');
+        return;
+      }
+      this.hooks.onInteractPeer(rawAct);
+    });
+
+    this.els.peerHighFiveCtaEl.addEventListener('mousedown', (e) => {
+      e.stopPropagation();
+    });
+    this.els.peerHighFiveCtaEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!this.enabled || !this.peerConnected) return;
+      this.setPeerHighFivePending(0);
+      this.hooks.onInteractPeer('highfive_accept');
     });
   }
 
@@ -135,7 +184,8 @@ export class CoWorkDeskController {
       this.hidePeerBubble();
       this.peerConnected = false;
       this.peerPrivacy = false;
-      this.peerHighFiveUntil = 0;
+      this.setPeerHighFivePending(0);
+      this.hidePeerDockImmediately();
       this.currentPeekEdge = 'none';
       this.currentPeekPreview = 'none';
       this.els.deskStageEl.classList.remove('cowork-peeking');
@@ -284,6 +334,8 @@ export class CoWorkDeskController {
       this.joinWelcomeFallbackTimer = null;
     }
     this.hidePeerBubble();
+    this.setPeerHighFivePending(0);
+    this.hidePeerDockImmediately();
     this.peerEngine2d?.setPrivacyMode(false);
     this.peerEngine3d?.setPrivacyMode(false);
     this.updateWaitingVisibility();
@@ -420,11 +472,96 @@ export class CoWorkDeskController {
     this.syncPeerHeadphones();
   }
 
-  public onPeerWindowCursor(slotRelX: number, slotRelY: number, overPeerCat: boolean): void {
+  private syncPeerDockHitState(): void {
+    const ctaVisible = !this.els.peerHighFiveCtaEl.classList.contains('hidden');
+    const peeking = this.currentPeekEdge !== 'none' || this.currentPeekPreview !== 'none';
+    const anyOpen = this.enabled && this.peerConnected && !peeking && (this.peerDockVisible || ctaVisible);
+    if (anyOpen !== this.lastReportedDockOpen) {
+      this.lastReportedDockOpen = anyOpen;
+      this.hooks.onPeerDockVisibilityChange?.(anyOpen);
+    }
+  }
+
+  private cancelPeerDockHide(): void {
+    if (this.peerDockHideTimer !== null) {
+      window.clearTimeout(this.peerDockHideTimer);
+      this.peerDockHideTimer = null;
+    }
+  }
+
+  private showPeerDock(): void {
+    if (!this.enabled || !this.peerConnected) return;
+    if (this.currentPeekEdge !== 'none' || this.currentPeekPreview !== 'none') return;
+    this.cancelPeerDockHide();
+    if (!this.peerDockVisible) {
+      this.peerDockVisible = true;
+      this.els.peerInteractDockEl.classList.remove('hidden');
+      this.syncPeerDockHitState();
+    }
+  }
+
+  private schedulePeerDockHide(delayMs = 420): void {
+    if (!this.peerDockVisible || this.peerDockHovered) return;
+    if (this.peerDockHideTimer !== null) return;
+    this.peerDockHideTimer = window.setTimeout(() => {
+      this.peerDockHideTimer = null;
+      if (this.peerDockHovered) return;
+      this.peerDockVisible = false;
+      this.els.peerInteractDockEl.classList.add('hidden');
+      this.syncPeerDockHitState();
+    }, delayMs);
+  }
+
+  public hidePeerDockImmediately(): void {
+    this.cancelPeerDockHide();
+    this.peerDockHovered = false;
+    if (this.peerDockVisible) {
+      this.peerDockVisible = false;
+      this.els.peerInteractDockEl.classList.add('hidden');
+    }
+    this.syncPeerDockHitState();
+  }
+
+  private isWindowPointOverDock(winRelX: number, winRelY: number): boolean {
+    if (!this.peerDockVisible && this.els.peerHighFiveCtaEl.classList.contains('hidden')) {
+      return false;
+    }
+    const px = winRelX * window.innerWidth;
+    const py = winRelY * window.innerHeight;
+    const pad = 12;
+    const hitEl = (el: HTMLElement): boolean => {
+      if (el.classList.contains('hidden')) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && px >= r.left - pad && px <= r.right + pad && py >= r.top - pad && py <= r.bottom + pad;
+    };
+    return hitEl(this.els.peerInteractDockEl) || hitEl(this.els.peerHighFiveCtaEl);
+  }
+
+  public onPeerWindowCursor(
+    slotRelX: number,
+    slotRelY: number,
+    overPeerCat: boolean,
+    winRelX?: number,
+    winRelY?: number,
+    interactive = true,
+  ): void {
     if (!this.enabled || !this.peerConnected) return;
     const eng = this.getActivePeerEngine();
     if (!eng) return;
     eng.onWindowCursor(slotRelX, slotRelY, overPeerCat);
+
+    const overDockByCoords =
+      interactive && typeof winRelX === 'number' && typeof winRelY === 'number'
+        ? this.isWindowPointOverDock(winRelX, winRelY)
+        : false;
+    if (!interactive) {
+      this.hidePeerDockImmediately();
+    } else if (overPeerCat || overDockByCoords || this.peerDockHovered) {
+      this.showPeerDock();
+    } else {
+      this.schedulePeerDockHide(420);
+    }
+
     if (overPeerCat) {
       const now = performance.now();
       if (now - this.lastPeerPetSentAt > 1400) {
@@ -436,7 +573,25 @@ export class CoWorkDeskController {
   }
 
   public setPeerHighFivePending(durationMs: number): void {
-    this.peerHighFiveUntil = durationMs > 0 ? Date.now() + durationMs : 0;
+    if (this.peerHighFiveTimer !== null) {
+      window.clearTimeout(this.peerHighFiveTimer);
+      this.peerHighFiveTimer = null;
+    }
+    if (durationMs > 0 && this.enabled && this.peerConnected) {
+      this.peerHighFiveUntil = Date.now() + durationMs;
+      this.els.peerHighFiveCtaEl.classList.remove('hidden');
+      this.peerDockHighFiveBtn?.classList.add('is-highfive-urgent');
+      this.syncPeerDockHitState();
+      this.peerHighFiveTimer = window.setTimeout(() => {
+        this.peerHighFiveTimer = null;
+        this.setPeerHighFivePending(0);
+      }, durationMs);
+    } else {
+      this.peerHighFiveUntil = 0;
+      this.els.peerHighFiveCtaEl.classList.add('hidden');
+      this.peerDockHighFiveBtn?.classList.remove('is-highfive-urgent');
+      this.syncPeerDockHitState();
+    }
   }
 
   public isPeerHighFivePending(): boolean {
@@ -461,6 +616,8 @@ export class CoWorkDeskController {
     this.currentPeekEdge = edge;
     const peeking = this.enabled && (edge !== 'none' || this.currentPeekPreview !== 'none');
     this.els.deskStageEl.classList.toggle('cowork-peeking', peeking);
+    if (peeking) this.hidePeerDockImmediately();
+    else this.syncPeerDockHitState();
     this.peerEngine2d?.setPeekVerticalOffset(peeking ? 74 : 0);
     this.peerEngine3d?.setPeekVerticalOffset(peeking ? -0.46 : 0);
     this.peerEngine2d?.setPeekEdge(edge);
@@ -471,6 +628,8 @@ export class CoWorkDeskController {
     this.currentPeekPreview = edge;
     const peeking = this.enabled && (this.currentPeekEdge !== 'none' || edge !== 'none');
     this.els.deskStageEl.classList.toggle('cowork-peeking', peeking);
+    if (peeking) this.hidePeerDockImmediately();
+    else this.syncPeerDockHitState();
     this.peerEngine2d?.setPeekVerticalOffset(peeking ? 74 : 0);
     this.peerEngine3d?.setPeekVerticalOffset(peeking ? -0.46 : 0);
     this.peerEngine2d?.setPeekPreview(edge);

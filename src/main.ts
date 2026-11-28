@@ -143,7 +143,7 @@ function saveDismissedVersion(version: string): void {
   }
 }
 
-let appVersion = '1.0.1';
+let appVersion = '1.0.2';
 let latestUpdateInfo: UpdateInfo | null = null;
 let updateBusy = false;
 let dismissedVersion: string | null = loadDismissedVersion();
@@ -260,6 +260,8 @@ const deskStageEl = document.getElementById('desk-stage') as HTMLDivElement;
 const peerSlotEl = document.getElementById('peer-pet-slot') as HTMLDivElement;
 const peerCanvas2d = document.getElementById('peer-canvas') as HTMLCanvasElement;
 const peerCanvas3dEl = document.getElementById('peer-canvas-3d') as HTMLCanvasElement;
+const peerInteractDockEl = document.getElementById('peer-interact-dock') as HTMLDivElement;
+const peerHighFiveCtaEl = document.getElementById('peer-highfive-cta') as HTMLButtonElement;
 const peerBubbleEl = document.getElementById('peer-bubble') as HTMLDivElement;
 const peerWaitingEl = document.getElementById('peer-waiting') as HTMLDivElement;
 const peerWaitingTitleEl = document.getElementById('peer-waiting-title') as HTMLDivElement;
@@ -398,12 +400,53 @@ function triggerHighFiveOfferOrAccept(): void {
   }, 6000);
 }
 
+function performLocalPeerInteract(action: CoworkInteractAction, fromDockOrMenu = false): void {
+  if (action === 'highfive_offer' || action === 'highfive_accept') {
+    triggerHighFiveOfferOrAccept();
+    return;
+  }
+  coworkClient.sendInteract(action);
+  if (action === 'feed_fish') {
+    coworkDesk.triggerPeerMood('feed_fish');
+    coworkDesk.showPeerBubble({
+      emoji: '🐟',
+      text: t('cowork.feed_fish_sent_bubble'),
+      ttlMs: 3000,
+    });
+  } else if (action === 'feed_coffee') {
+    coworkDesk.triggerPeerMood('feed_coffee');
+    coworkDesk.showPeerBubble({
+      emoji: '☕',
+      text: t('cowork.feed_coffee_sent_bubble'),
+      ttlMs: 3000,
+    });
+  } else if (action === 'celebrate') {
+    triggerBothCelebrate(t('cowork.celebrate_self_bubble'));
+  } else if (fromDockOrMenu) {
+    coworkDesk.playPeerCelebration();
+  }
+  if (action === 'pet' || action === 'chin') {
+    const now = performance.now();
+    if (now - lastJealousSelfAt > 9000) {
+      lastJealousSelfAt = now;
+      getLocalActiveEngine().triggerCoWorkGreet('glare_jealous', 1);
+      agentCompanion.handleEvent({
+        kind: 'bubble',
+        text: t('cowork.jealous_self_bubble'),
+        ttlMs: 2600,
+      });
+    }
+  }
+}
+
 const coworkDesk = new CoWorkDeskController(
   {
     deskStageEl,
     peerSlotEl,
     peerCanvas2d,
     peerCanvas3d: peerCanvas3dEl,
+    peerInteractDockEl,
+    peerHighFiveCtaEl,
     peerBubbleEl,
     peerWaitingEl,
     peerWaitingTitleEl,
@@ -417,23 +460,10 @@ const coworkDesk = new CoWorkDeskController(
   {
     getBuiltinCats: () => catList,
     onInteractPeer: (action) => {
-      if (action === 'highfive_accept') {
-        triggerHighFiveOfferOrAccept();
-        return;
-      }
-      coworkClient.sendInteract(action);
-      if (action === 'pet' || action === 'chin') {
-        const now = performance.now();
-        if (now - lastJealousSelfAt > 9000) {
-          lastJealousSelfAt = now;
-          getLocalActiveEngine().triggerCoWorkGreet('glare_jealous', 1);
-          agentCompanion.handleEvent({
-            kind: 'bubble',
-            text: t('cowork.jealous_self_bubble'),
-            ttlMs: 2600,
-          });
-        }
-      }
+      performLocalPeerInteract(action, action === 'feed_fish' || action === 'feed_coffee' || action === 'celebrate' || action === 'wake');
+    },
+    onPeerDockVisibilityChange: (open) => {
+      void invoke('set_peer_dock_open', { open }).catch(() => {});
     },
     onPeerSharedKey: (vk, down) => {
       if (active3d && engine3d) engine3d.pressSharedKeyOnly(vk, down);
@@ -1978,30 +2008,7 @@ async function bootstrap(): Promise<void> {
       }
       case 'interact_peer': {
         const action: CoworkInteractAction = act.action || 'pet';
-        if (action === 'highfive_offer') {
-          triggerHighFiveOfferOrAccept();
-          break;
-        }
-        coworkClient.sendInteract(action);
-        if (action === 'feed_fish') {
-          coworkDesk.triggerPeerMood('feed_fish');
-          coworkDesk.showPeerBubble({
-            emoji: '🐟',
-            text: t('cowork.feed_fish_sent_bubble'),
-            ttlMs: 3000,
-          });
-        } else if (action === 'feed_coffee') {
-          coworkDesk.triggerPeerMood('feed_coffee');
-          coworkDesk.showPeerBubble({
-            emoji: '☕',
-            text: t('cowork.feed_coffee_sent_bubble'),
-            ttlMs: 3000,
-          });
-        } else if (action === 'celebrate') {
-          triggerBothCelebrate(t('cowork.celebrate_self_bubble'));
-        } else {
-          coworkDesk.playPeerCelebration();
-        }
+        performLocalPeerInteract(action, true);
         break;
       }
       case 'pomo_start': {
@@ -2181,7 +2188,7 @@ async function bootstrap(): Promise<void> {
 
       if (active3d && engine3d) engine3d.onWindowCursor(localRelX, c.relY, localOverCat);
       else engine.onWindowCursor(localRelX, c.relY, localOverCat);
-      coworkDesk.onPeerWindowCursor(peerRelX, c.relY, peerOverCat);
+      coworkDesk.onPeerWindowCursor(peerRelX, c.relY, peerOverCat, c.relX, c.relY, interactive);
 
       const petHover = localOverCat && interactive;
       if (petHover !== lastPetHover) {
@@ -2329,6 +2336,9 @@ async function bootstrap(): Promise<void> {
     }
     if (settings.clickThroughLocked && !altOverride && !e.altKey) return;
     if (nativeDragActive || dragInFlight) return;
+    if ((e.target as HTMLElement | null)?.closest('#peer-interact-dock, #peer-highfive-cta')) {
+      return;
+    }
 
     const downX = e.clientX;
     const downY = e.clientY;

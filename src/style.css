@@ -80,7 +80,9 @@ html.win7-ulw-mode .tail-picker-bar {
 
 .desk-stage.cowork-active.cowork-shared #peer-bubble,
 .desk-stage.cowork-active.cowork-shared #peer-waiting,
-.desk-stage.cowork-active.cowork-shared #peer-nameplate {
+.desk-stage.cowork-active.cowork-shared #peer-nameplate,
+.desk-stage.cowork-active.cowork-shared #peer-interact-dock,
+.desk-stage.cowork-active.cowork-shared #peer-highfive-cta {
   left: 68%;
 }
 
@@ -159,10 +161,134 @@ html.win7-ulw-mode .tail-picker-bar {
   color: #f3fde0;
 }
 
-.desk-stage.cowork-peeking .pet-nameplate {
+.desk-stage.cowork-peeking .pet-nameplate,
+.desk-stage.cowork-peeking .peer-interact-dock,
+.desk-stage.cowork-peeking .peer-highfive-cta {
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.18s ease;
+}
+
+.peer-interact-dock {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%) translateY(0);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: rgba(18, 20, 26, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(12px);
+  z-index: 36;
+  pointer-events: auto;
+  animation: peerDockIn 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.peer-interact-dock.hidden {
+  display: none !important;
+}
+
+.peer-dock-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.06);
+  color: #f3f4f6;
+  font-size: 13.5px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.12s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.peer-dock-btn:hover {
+  background: rgba(200, 245, 56, 0.22);
+  border-color: rgba(200, 245, 56, 0.55);
+  transform: translateY(-1.5px) scale(1.1);
+}
+
+.peer-dock-btn:active,
+.peer-dock-btn.is-popped {
+  transform: scale(0.92);
+  background: rgba(200, 245, 56, 0.36);
+}
+
+.peer-dock-btn.is-highfive-urgent {
+  background: rgba(250, 204, 21, 0.28);
+  border-color: rgba(250, 204, 21, 0.85);
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.55);
+  animation: peerHighFivePulse 0.9s ease-in-out infinite;
+}
+
+.peer-highfive-cta {
+  position: absolute;
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(250, 204, 21, 0.9);
+  background: linear-gradient(135deg, rgba(250, 204, 21, 0.95), rgba(245, 158, 11, 0.95));
+  color: #18181b;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 6px 20px rgba(245, 158, 11, 0.48), 0 0 0 3px rgba(250, 204, 21, 0.24);
+  z-index: 42;
+  pointer-events: auto;
+  animation: peerHighFivePulse 0.85s ease-in-out infinite;
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+
+.peer-highfive-cta:hover {
+  transform: translateX(-50%) scale(1.08);
+  filter: brightness(1.06);
+}
+
+.peer-highfive-cta:active {
+  transform: translateX(-50%) scale(0.95);
+}
+
+.peer-highfive-cta.hidden {
+  display: none !important;
+}
+
+.peer-highfive-cta-icon {
+  font-size: 14px;
+  line-height: 1;
+}
+
+@keyframes peerDockIn {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(5px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+}
+
+@keyframes peerHighFivePulse {
+  0%, 100% {
+    box-shadow: 0 6px 18px rgba(245, 158, 11, 0.42), 0 0 0 2px rgba(250, 204, 21, 0.25);
+  }
+  50% {
+    box-shadow: 0 6px 24px rgba(250, 204, 21, 0.72), 0 0 0 6px rgba(250, 204, 21, 0.12);
+  }
 }
 
 .pet-nameplate.hidden {

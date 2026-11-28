@@ -692,6 +692,7 @@ pub struct AppState {
     pub dragging: Arc<AtomicBool>,
     pub mcp_enabled: Arc<AtomicBool>,
     pub update_banner_open: Arc<AtomicBool>,
+    pub peer_dock_open: Arc<AtomicBool>,
     pub paused_guard: Arc<AtomicBool>,
     pub peek_edge: Arc<Mutex<String>>,
     pub peek_preview_edge: Arc<Mutex<String>>,
@@ -2538,6 +2539,11 @@ async fn wait_linux_drag_end(app: AppHandle) -> bool {
 #[tauri::command]
 fn set_update_banner_open(state: State<'_, AppState>, open: bool) {
     state.update_banner_open.store(open, Ordering::Relaxed);
+}
+
+#[tauri::command]
+fn set_peer_dock_open(state: State<'_, AppState>, open: bool) {
+    state.peer_dock_open.store(open, Ordering::Relaxed);
 }
 
 #[tauri::command]
@@ -4406,6 +4412,7 @@ fn start_hit_test_loop(
 ) {
     let tail_picker_bounds = app.state::<AppState>().tail_picker_bounds.clone();
     let peek_edge_state = app.state::<AppState>().peek_edge.clone();
+    let peer_dock_open_state = app.state::<AppState>().peer_dock_open.clone();
     std::thread::spawn(move || {
         let mut last_ignore: Option<bool> = None;
         let mut last_cursor: (i32, i32) = (i32::MIN, i32::MIN);
@@ -4856,7 +4863,8 @@ fn start_hit_test_loop(
                     let over_right_cat = (dx_r * dx_r + dy_r * dy_r) <= 1.0;
                     let over_cat_any = over_left_cat || over_right_cat;
                     let over_tails =
-                        pet_rx >= 0.78 && pet_rx <= 0.96 && pet_ry >= 0.48 && pet_ry <= 0.74;
+                        (pet_rx >= 0.78 && pet_rx <= 0.96 && pet_ry >= 0.48 && pet_ry <= 0.74)
+                            || (pet_rx >= 0.04 && pet_rx <= 0.22 && pet_ry >= 0.48 && pet_ry <= 0.74);
                     let over_shared_desk =
                         pet_rx >= 0.14 && pet_rx <= 0.86 && pet_ry >= 0.65 && pet_ry <= 0.94;
                     let over_cowork_bar = (pet_ry >= 0.88 && pet_ry <= 0.99 && pet_rx >= 0.16 && pet_rx <= 0.84)
@@ -4880,6 +4888,16 @@ fn start_hit_test_loop(
                 win7_layered::set_over_cat(over_cat);
             }
 
+            let is_peer_dock = peer_dock_open_state.load(Ordering::Relaxed);
+            let over_peer_dock = inside_pet
+                && cowork_on
+                && is_peer_dock
+                && !effective_locked
+                && pet_rx >= 0.42
+                && pet_rx <= 0.99
+                && pet_ry >= 0.01
+                && pet_ry <= 0.38;
+
             let over_banner = is_banner && inside && ry <= banner_hit_ry_limit(win_log_h);
             // The picker lives inside the pet window, unlike the separate side menu.
             let over_tail_picker =
@@ -4902,6 +4920,7 @@ fn start_hit_test_loop(
                     || effective_locked
                     || is_menu
                     || is_banner
+                    || over_peer_dock
                     || picker_bounds.is_some()
                 {
                     win_press_start = None;
@@ -4953,9 +4972,10 @@ fn start_hit_test_loop(
             #[cfg(not(windows))]
             let win_drag_armed = false;
 
-            let should_ignore = if is_drag || win_drag_armed || over_banner || over_tail_picker {
-                false
-            } else if effective_locked {
+            let should_ignore =
+                if is_drag || win_drag_armed || over_banner || over_tail_picker || over_peer_dock {
+                    false
+                } else if effective_locked {
                 true
             } else if is_win7_ulw {
                 false
@@ -5016,7 +5036,13 @@ fn start_hit_test_loop(
             #[cfg(target_os = "macos")]
             {
                 let lbtn = input_hook::macos_hook::is_left_mouse_down();
-                if is_drag || effective_locked || is_menu || is_banner || picker_bounds.is_some() {
+                if is_drag
+                    || effective_locked
+                    || is_menu
+                    || is_banner
+                    || over_peer_dock
+                    || picker_bounds.is_some()
+                {
                     mac_press_start = None;
                 } else if !mac_lbtn_was_down && lbtn {
                     mac_press_start = if over_interactive {
@@ -5984,6 +6010,7 @@ pub fn run() {
             dragging,
             mcp_enabled,
             update_banner_open,
+            peer_dock_open: Arc::new(AtomicBool::new(false)),
             paused_guard,
             peek_edge: Arc::new(Mutex::new("none".to_string())),
             peek_preview_edge: Arc::new(Mutex::new("none".to_string())),
@@ -6239,6 +6266,7 @@ pub fn run() {
             start_pet_drag,
             wait_linux_drag_end,
             set_update_banner_open,
+            set_peer_dock_open,
             is_win7_ulw_mode,
             win7_present_frame,
             win7_sync_overlay,
