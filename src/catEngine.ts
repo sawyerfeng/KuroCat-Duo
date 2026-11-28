@@ -57,7 +57,8 @@ interface SmearFrame {
 export type CatHitZone = 'nose' | 'chin' | 'tail' | 'head' | 'body' | null;
 export type PeekEdge = 'none' | 'left' | 'right';
 
-type PawMode = 'idle' | 'curled' | 'poke' | 'mouse' | 'groom' | 'stretch' | 'knead' | 'scruff' | 'peek';
+type PawMode = 'idle' | 'curled' | 'poke' | 'mouse' | 'groom' | 'stretch' | 'knead' | 'scruff' | 'peek' | 'greet';
+type CoWorkGreetKind2D = 'hiss' | 'cuddle' | 'highfive' | 'sniff';
 
 interface PawState {
   side: 'left' | 'right';
@@ -269,6 +270,13 @@ export class KuroCatEngine {
   private containerSized = false;
   private coworkSharedPose: 'solo' | 'left' | 'right' = 'solo';
   private hideDeskForShared = false;
+  private coworkGreet: {
+    kind: CoWorkGreetKind2D;
+    t0: number;
+    dur: number;
+    side: -1 | 1;
+    fxStage: number;
+  } | null = null;
   private dafeiyu = new DaFeiYuRenderer();
   private catTail = {
     heldVks: new Set<number>(),
@@ -1453,6 +1461,7 @@ export class KuroCatEngine {
       now < this.curiousUntil ||
       this.curiousAmount > 0.02 ||
       this.isDragging ||
+      this.coworkGreet !== null ||
       now < this.scruffDemoUntil ||
       this.scruffAmount > 0.02 ||
       this.boopAmount > 0.02 ||
@@ -1773,6 +1782,41 @@ export class KuroCatEngine {
     this.annoy = 0;
     this.curiousUntil = -10000;
     this.petEnergy = Math.max(this.petEnergy, Math.min(3.5, 0.8 + durationMs / 1000));
+  }
+
+  /** Plays a synchronized room-join duo greeting animation facing toward the partner (`side = +1` right, `-1` left). */
+  public triggerCoWorkGreet(kind: CoWorkGreetKind2D, towardSide: -1 | 1): void {
+    const now = performance.now();
+    this.wakeCat(now, 'gentle');
+    this.wakeAt = -10000;
+    this.idleAct = null;
+    this.isCross = false;
+    this.annoy = 0;
+    this.curiousUntil = -10000;
+    const dur = kind === 'cuddle' ? 2800 : kind === 'sniff' ? 2600 : 2400;
+    this.coworkGreet = { kind, t0: now, dur, side: towardSide, fxStage: 0 };
+
+    if (kind === 'hiss') {
+      this.isCross = true;
+      this.annoy = 0.92;
+      this.crossSince = now;
+      this.crossHuffDir = towardSide;
+      this.thumpPhase = 0;
+      this.squashSpring.kick(-2.2);
+    } else if (kind === 'cuddle') {
+      this.petEnergy = 1.0;
+      this.chinAmount = 0.55;
+      this.squashSpring.kick(1.6);
+    } else if (kind === 'highfive') {
+      this.petEnergy = 0.85;
+      this.earPerkSpring.kick(2.2);
+      this.squashSpring.kick(1.8);
+    } else if (kind === 'sniff') {
+      this.curiousUntil = now + 2000;
+      this.curiousSpring.kick(2.4);
+      this.earPerkSpring.kick(2.0);
+    }
+    this.wakeAction(now);
   }
 
   /** AI Companion trigger: gently wakes up the cat from sleep. */
@@ -3090,9 +3134,143 @@ export class KuroCatEngine {
     this.typingSwayVel += swayAcc * dt;
     this.typingSway = Math.max(-1.2, Math.min(1.2, this.typingSway + this.typingSwayVel * dt));
 
+    // Step synchronized Co-Work room-join greeting vignette (hiss / cuddle / highfive / sniff)
+    let greetLean = 0;
+    let greetHeadTilt = 0;
+    let greetGazeX: number | null = null;
+    let greetFaceTurn = 0;
+    if (this.coworkGreet && !this.privacyMode && !peekWanted) {
+      const g = this.coworkGreet;
+      const gu = (now - g.t0) / g.dur;
+      if (gu >= 1) {
+        if (g.kind === 'hiss') {
+          this.isCross = false;
+          this.annoy = 0;
+        }
+        this.coworkGreet = null;
+      } else {
+        const env = Math.sin(Math.min(1, gu) * Math.PI);
+        const headPt = this.spinePoint(0.22, 0);
+        if (g.kind === 'hiss') {
+          if (gu < 0.74) {
+            this.isCross = true;
+            this.annoy = 0.92;
+            this.crossHuffDir = g.side;
+            // Arch back slightly then lunge forward twice in dramatic hiss bursts!
+            const burst = Math.sin(gu * Math.PI * 3.8);
+            greetLean = g.side * (0.28 + burst * 0.44);
+            greetHeadTilt = -g.side * 0.14 + burst * 0.08;
+            greetGazeX = g.side * 0.95;
+            greetFaceTurn = g.side * 9.5;
+            if ((g.fxStage === 0 && gu >= 0.14) || (g.fxStage === 1 && gu >= 0.44)) {
+              g.fxStage += 1;
+              this.squashSpring.kick(-1.9);
+              for (let k = 0; k < 2; k++) {
+                this.fxParticles.push({
+                  kind: k === 0 ? 'sneeze' : 'dust',
+                  x: headPt.x + g.side * (36 + k * 14),
+                  y: headPt.y + 8 + (k - 0.5) * 14,
+                  vx: g.side * (44 + k * 20),
+                  vy: -12 - k * 10,
+                  size: 6.5 + k * 2,
+                  createdAt: now,
+                  lifetime: 460,
+                });
+              }
+            }
+          } else {
+            this.isCross = false;
+            this.annoy = 0;
+          }
+        } else if (g.kind === 'cuddle') {
+          greetLean = g.side * 1.15 * Math.min(1, env * 1.35);
+          greetHeadTilt = Math.sin(gu * Math.PI * 5) * 0.16 * env + g.side * 0.12 * env;
+          greetGazeX = g.side * 0.65;
+          greetFaceTurn = g.side * 7.5 * env;
+          if (gu < 0.86) {
+            this.petEnergy = Math.max(this.petEnergy, 0.92);
+          }
+          const heartMarks = [0.16, 0.40, 0.64];
+          if (g.fxStage < heartMarks.length && gu >= heartMarks[g.fxStage]) {
+            g.fxStage += 1;
+            this.fxParticles.push({
+              kind: 'heart',
+              x: headPt.x + g.side * (34 + g.fxStage * 8),
+              y: headPt.y - 24,
+              vx: g.side * 8,
+              vy: -34,
+              size: 13.5,
+              createdAt: now,
+              lifetime: 1050,
+            });
+          }
+        } else if (g.kind === 'highfive') {
+          greetLean = g.side * 0.52 * env;
+          greetHeadTilt = -g.side * 0.11 * env;
+          greetGazeX = g.side * 0.78;
+          greetFaceTurn = g.side * 7.0 * env;
+          if (gu < 0.85) {
+            this.petEnergy = Math.max(this.petEnergy, 0.85);
+          }
+          if (g.fxStage === 0 && gu >= 0.34) {
+            g.fxStage = 1;
+            this.squashSpring.kick(2.2);
+            const clapX = this.catCenterX + g.side * 94;
+            const clapY = this.catTopY + 112;
+            this.fxParticles.push({
+              kind: 'bang',
+              x: clapX,
+              y: clapY,
+              vx: 0,
+              vy: -6,
+              size: 14,
+              createdAt: now,
+              lifetime: 320,
+            });
+            for (let k = 0; k < 3; k++) {
+              const ang = -Math.PI * 0.8 + k * 0.8;
+              this.fxParticles.push({
+                kind: 'sparkle',
+                x: clapX + Math.cos(ang) * 10,
+                y: clapY + Math.sin(ang) * 10,
+                vx: Math.cos(ang) * 32,
+                vy: Math.sin(ang) * 32 - 14,
+                size: 10,
+                createdAt: now,
+                lifetime: 620,
+              });
+            }
+          }
+        } else if (g.kind === 'sniff') {
+          const sniffBob = gu < 0.72 ? Math.sin(gu * Math.PI * 4.5) * 0.15 : 0;
+          greetLean = g.side * (gu < 0.72 ? 0.94 * Math.min(1, gu * 4.5) + sniffBob * 0.45 : 0.94 * (1 - (gu - 0.72) / 0.28));
+          greetHeadTilt = g.side * 0.14 * env + sniffBob * 0.55;
+          greetGazeX = g.side * 0.90;
+          greetFaceTurn = g.side * 8.5 * env;
+          if (g.fxStage === 0 && gu >= 0.70) {
+            g.fxStage = 1;
+            this.petEnergy = Math.max(this.petEnergy, 0.85);
+            this.squashSpring.kick(1.4);
+            this.fxParticles.push({
+              kind: 'sparkle',
+              x: headPt.x + g.side * 44,
+              y: headPt.y - 16,
+              vx: g.side * 12,
+              vy: -28,
+              size: 11,
+              createdAt: now,
+              lifetime: 680,
+            });
+          }
+        }
+      }
+    }
+
     // Measured spine-shear lean via 240Hz spring (1.9 Hz -> organic weighty follow-through!)
     let targetLean = 0;
-    if (!peekWanted && mousePaw.mode === 'mouse') {
+    if (Math.abs(greetLean) > 0.01) {
+      targetLean = greetLean;
+    } else if (!peekWanted && mousePaw.mode === 'mouse') {
       const mouseSweepBias = (this.mouseOffsetX / 18) * 0.22;
       const leanSign = this.isRightSideMouse() ? 1 : -1;
       targetLean = otherPaw.mode === 'poke'
@@ -3134,7 +3312,8 @@ export class KuroCatEngine {
       dozeTilt +
       groomHeadTilt +
       chinSway +
-      scruffTilt;
+      scruffTilt +
+      greetHeadTilt;
     this.headTilt = this.headTiltSpring.step(desiredHeadTilt, dt) + wakeShake + this.boopShake;
 
     this.petEnergy = Math.max(0, this.petEnergy - dt * (this.cursorOverCat ? 0.22 : 1.15));
@@ -3337,6 +3516,10 @@ export class KuroCatEngine {
       const huffX = this.crossHuffDir * 0.72 * this.crossAmount;
       targetGazeX = targetGazeX * (1 - this.crossAmount * 0.62) + huffX * 0.62;
     }
+    if (greetGazeX !== null) {
+      targetGazeX = greetGazeX;
+      targetGazeY = -0.08;
+    }
     this.eyeLookX = Math.max(-1.05, Math.min(1.05, this.eyeXSpring.step(targetGazeX, dt)));
     this.eyeLookY = Math.max(-1.05, Math.min(1.05, this.eyeYSpring.step(targetGazeY, dt)));
 
@@ -3348,6 +3531,7 @@ export class KuroCatEngine {
       huffFace +
       lookFace +
       tailGlanceFace +
+      greetFaceTurn +
       this.spineLean * 8.0 +
       this.typingSway * 8.5 +
       pureTypingGlance * 1.5;
@@ -3470,11 +3654,40 @@ export class KuroCatEngine {
         paw.impactSquash = Math.max(paw.impactSquash, press * 0.55);
       }
     } else if (
+      this.coworkGreet &&
+      !this.privacyMode &&
+      !heldKey &&
+      (this.coworkGreet.kind === 'highfive' || this.coworkGreet.kind === 'hiss') &&
+      ((this.coworkGreet.side > 0 && paw.side === 'right') ||
+        (this.coworkGreet.side < 0 && paw.side === 'left'))
+    ) {
+      const g = this.coworkGreet;
+      const gu = Math.max(0, Math.min(1, (now - g.t0) / g.dur));
+      paw.mode = 'greet';
+      if (g.kind === 'highfive') {
+        const reach = gu < 0.25 ? gu / 0.25 : gu < 0.68 ? 1 : Math.max(0, (1 - gu) / 0.32);
+        const clapPop = gu >= 0.32 && gu <= 0.46 ? Math.sin(((gu - 0.32) / 0.14) * Math.PI) * 10 : 0;
+        const baseSp = this.spinePoint(0.75, 0);
+        paw.target = {
+          x: baseSp.x + g.side * (24 + reach * 72 + clapPop),
+          y: baseSp.y - reach * 110,
+        };
+      } else {
+        // Defensive hiss paw swipe toward center!
+        const activeHiss = gu < 0.72 ? Math.sin(gu * Math.PI * 5) : 0;
+        const baseSp = this.spinePoint(0.72, 0);
+        paw.target = {
+          x: baseSp.x + g.side * (46 + Math.abs(activeHiss) * 28),
+          y: baseSp.y - 52 - activeHiss * 16,
+        };
+      }
+    } else if (
       paw.mode === 'scruff' ||
       paw.mode === 'peek' ||
       paw.mode === 'groom' ||
       paw.mode === 'stretch' ||
-      paw.mode === 'knead'
+      paw.mode === 'knead' ||
+      paw.mode === 'greet'
     ) {
       paw.mode = heldKey ? 'poke' : 'idle';
     }
@@ -3500,7 +3713,8 @@ export class KuroCatEngine {
       paw.mode !== 'peek' &&
       paw.mode !== 'groom' &&
       paw.mode !== 'stretch' &&
-      paw.mode !== 'knead'
+      paw.mode !== 'knead' &&
+      paw.mode !== 'greet'
     ) {
       if (heldKey) {
         // Keep paw pressed down onto the held keycap until keyUp (Fixes #3)
@@ -4059,7 +4273,8 @@ export class KuroCatEngine {
 
     if (this.customSkin) {
       const s = this.customSkin;
-      const tailW = s.tailFluffy ? 20.0 : 16.0;
+      const hissFluff = this.coworkGreet?.kind === 'hiss' ? 1.28 : 1.0;
+      const tailW = (s.tailFluffy ? 20.0 : 16.0) * hissFluff;
       if (s.outlineColor) {
         if (!this.chromaKeyBg) {
           ctx.shadowColor = 'rgba(30, 32, 40, 0.22)';

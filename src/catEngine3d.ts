@@ -909,6 +909,13 @@ export class KuroCatEngine3D {
   private curiousUntil = -100;
   private idleAct: IdleAct3D | null = null;
   private nextIdleAct = 4.5;
+  private coworkGreet: {
+    kind: 'hiss' | 'cuddle' | 'highfive' | 'sniff';
+    t0: number;
+    dur: number;
+    side: -1 | 1;
+    fxStage: number;
+  } | null = null;
 
   // Rich idle vignettes + interactive states (3D parity with 2D!)
   private dozeLidClose = 0;
@@ -2331,6 +2338,7 @@ export class KuroCatEngine3D {
       this.isCross ||
       this.petting ||
       this.idleAct !== null ||
+      this.coworkGreet !== null ||
       this.scruffAmt > 0.02 ||
       (this.peekAmt > 0.01 && this.peekAmt < 0.99) ||
       Math.abs(this.sPeek.v) > 0.02 ||
@@ -2714,6 +2722,37 @@ export class KuroCatEngine3D {
     this.petting = true;
     this.petUntil = Math.max(this.petUntil, this.elapsed + durSec);
     this.sSquash.kick(0.32);
+    this.wakeRendering();
+  }
+
+  /** Plays a synchronized 3D room-join duo greeting animation facing toward the partner (`side = +1` right, `-1` left). */
+  public triggerCoWorkGreet(kind: 'hiss' | 'cuddle' | 'highfive' | 'sniff', towardSide: -1 | 1): void {
+    this.wake('gentle');
+    this.wakeAt = -100;
+    this.idleAct = null;
+    this.isCross = false;
+    this.annoy = 0;
+    this.curiousUntil = -100;
+    const dur = kind === 'cuddle' ? 2.8 : kind === 'sniff' ? 2.6 : 2.4;
+    this.coworkGreet = { kind, t0: this.elapsed, dur, side: towardSide, fxStage: 0 };
+
+    if (kind === 'hiss') {
+      this.isCross = true;
+      this.annoy = 0.92;
+      this.lastPoke = this.elapsed;
+      this.sSquash.kick(-0.34);
+    } else if (kind === 'cuddle') {
+      this.petting = true;
+      this.petUntil = Math.max(this.petUntil, this.elapsed + dur - 0.2);
+      this.petX = towardSide * 0.8;
+      this.sSquash.kick(0.24);
+    } else if (kind === 'highfive') {
+      this.petting = true;
+      this.petUntil = Math.max(this.petUntil, this.elapsed + dur - 0.3);
+      this.sSquash.kick(0.30);
+    } else if (kind === 'sniff') {
+      this.curiousUntil = this.elapsed + 2.0;
+    }
     this.wakeRendering();
   }
 
@@ -3777,9 +3816,124 @@ export class KuroCatEngine3D {
           : null;
 
     const peekCalm = 1 - peek;
+    let greetShift = 0;
+    let greetHunch = 0;
+    let greetYaw = 0;
+    let greetPitch = 0;
+    let greetRoll = 0;
+    let greetGazeX: number | null = null;
+    let greetHissFluff = 1.0;
+
+    if (this.coworkGreet && !this.privacyMode && !peekWanted) {
+      const g = this.coworkGreet;
+      const gu = (t - g.t0) / g.dur;
+      if (gu >= 1) {
+        if (g.kind === 'hiss') {
+          this.isCross = false;
+          this.annoy = 0;
+        }
+        this.coworkGreet = null;
+      } else {
+        const env = Math.sin(Math.min(1, gu) * Math.PI);
+        if (g.kind === 'hiss') {
+          if (gu < 0.74) {
+            this.isCross = true;
+            this.annoy = 0.92;
+            this.lastPoke = t;
+            greetHissFluff = 1.45;
+            const burst = Math.sin(gu * Math.PI * 3.8);
+            greetShift = g.side * (0.14 + burst * 0.22);
+            greetYaw = g.side * 0.42;
+            greetRoll = -g.side * 0.12 + burst * 0.08;
+            greetGazeX = g.side * 0.92;
+            if ((g.fxStage === 0 && gu >= 0.14) || (g.fxStage === 1 && gu >= 0.44)) {
+              g.fxStage += 1;
+              this.sSquash.kick(-0.30);
+              for (let k = 0; k < 2; k++) {
+                this.spawnFx(
+                  k === 0 ? 'sneeze' : 'dust',
+                  new THREE.Vector3(this.homePos.x + g.side * 0.56, 1.24 + (k - 0.5) * 0.12, this.homePos.z + 0.52),
+                  new THREE.Vector3(g.side * (0.55 + k * 0.25), 0.18 + k * 0.08, 0.10),
+                  0.22,
+                  0.48,
+                );
+              }
+            }
+          } else {
+            this.isCross = false;
+            this.annoy = 0;
+          }
+        } else if (g.kind === 'cuddle') {
+          greetShift = g.side * 0.46 * Math.min(1, env * 1.35);
+          greetYaw = g.side * 0.28 * env;
+          greetRoll = Math.sin(gu * Math.PI * 5) * 0.18 * env + g.side * 0.14 * env;
+          greetGazeX = g.side * 0.65;
+          const heartMarks = [0.16, 0.40, 0.64];
+          if (g.fxStage < heartMarks.length && gu >= heartMarks[g.fxStage]) {
+            g.fxStage += 1;
+            this.spawnFx(
+              'heart',
+              new THREE.Vector3(this.homePos.x + g.side * 0.58, 1.56, this.homePos.z + 0.45),
+              new THREE.Vector3(g.side * 0.10, 0.46, 0.04),
+              0.24,
+              1.35,
+            );
+          }
+        } else if (g.kind === 'highfive') {
+          greetShift = g.side * 0.24 * env;
+          greetYaw = g.side * 0.30 * env;
+          greetRoll = -g.side * 0.10 * env;
+          greetGazeX = g.side * 0.78;
+          if (g.fxStage === 0 && gu >= 0.34) {
+            g.fxStage = 1;
+            this.sSquash.kick(0.36);
+            this.spawnFx(
+              'bang',
+              new THREE.Vector3(this.homePos.x + g.side * 0.82, 1.08, this.homePos.z + 0.62),
+              new THREE.Vector3(0, 0.10, 0),
+              0.30,
+              0.32,
+            );
+            for (let k = 0; k < 3; k++) {
+              const ang = -Math.PI * 0.75 + k * 0.75;
+              this.spawnFx(
+                'sparkle',
+                new THREE.Vector3(this.homePos.x + g.side * 0.82, 1.08, this.homePos.z + 0.64),
+                new THREE.Vector3(Math.cos(ang) * 0.42, Math.sin(ang) * 0.38 + 0.24, 0.06),
+                0.22,
+                0.65,
+              );
+            }
+          }
+        } else if (g.kind === 'sniff') {
+          const sniffBob = gu < 0.72 ? Math.sin(gu * Math.PI * 4.5) * 0.10 : 0;
+          greetShift = g.side * (gu < 0.72 ? 0.38 * Math.min(1, gu * 4.5) + sniffBob * 0.35 : 0.38 * (1 - (gu - 0.72) / 0.28));
+          greetHunch = gu < 0.72 ? 0.18 * env : 0;
+          greetYaw = g.side * 0.38 * env;
+          greetPitch = -0.06 * env + sniffBob * 0.45;
+          greetRoll = g.side * 0.12 * env;
+          greetGazeX = g.side * 0.90;
+          if (g.fxStage === 0 && gu >= 0.70) {
+            g.fxStage = 1;
+            this.petting = true;
+            this.petUntil = Math.max(this.petUntil, t + 0.85);
+            this.sSquash.kick(0.24);
+            this.spawnFx(
+              'sparkle',
+              new THREE.Vector3(this.homePos.x + g.side * 0.64, 1.44, this.homePos.z + 0.56),
+              new THREE.Vector3(g.side * 0.12, 0.34, 0.04),
+              0.22,
+              0.70,
+            );
+          }
+        }
+      }
+    }
+
     let targetShift = 0;
     if (scruff > 0.08) targetShift = -this.scruffSwing * 0.19 * scruff;
     else if (peekWanted) targetShift = 0;
+    else if (Math.abs(greetShift) > 0.005) targetShift = greetShift;
     else if (mousing) targetShift = this.isRightSideMouse() ? 0.24 : -0.24;
     else if (striking && striking.keyId) {
       const kt = this.desk.keyTopWorld(striking.keyId, this.tmpV1);
@@ -3796,7 +3950,7 @@ export class KuroCatEngine3D {
         ? 0
         : typingActive
           ? 0.09 + 0.08 * this.excite
-          : curious * 0.07 + this.stretchAmt * 0.16 + this.kneadAmt * 0.06 + (petActive ? -0.05 : 0);
+          : curious * 0.07 + this.stretchAmt * 0.16 + this.kneadAmt * 0.06 + (petActive ? -0.05 : 0) + greetHunch;
     const targetSquash =
       (this.sleepAmt * 0.20 +
         (petActive ? 0.06 : 0) +
@@ -3941,6 +4095,13 @@ export class KuroCatEngine3D {
       targetYaw = mix(targetYaw, 0.30, this.tailGlanceAmt * 0.82);
       targetGazeX = mix(targetGazeX, 0.90, this.tailGlanceAmt * 0.85);
       targetGazeY = mix(targetGazeY, -0.32, this.tailGlanceAmt * 0.6);
+    }
+    if (greetGazeX !== null) {
+      targetYaw += greetYaw;
+      targetPitch += greetPitch;
+      targetRoll += greetRoll;
+      targetGazeX = greetGazeX;
+      targetGazeY = 0.04;
     }
     if (cross > 0.05) {
       targetYaw = mix(targetYaw, this.crossHuffDir * 0.20, cross * 0.65);
@@ -4230,7 +4391,7 @@ export class KuroCatEngine3D {
     const tailHoverTarget = this.tailTap.down ? 0 : 0.095;
     this.tailTap.hover += (tailHoverTarget - this.tailTap.hover) * approach(34, dt);
 
-    const fluffyMul = this.tailFluffy ? 1.38 : 1.0;
+    const fluffyMul = (this.tailFluffy ? 1.38 : 1.0) * greetHissFluff;
     const showTail = peek < 0.50;
     this.tailLimb.fill.mesh.visible = showTail;
     for (const c of this.tailLimb.caps) c.visible = showTail;
@@ -4262,8 +4423,16 @@ export class KuroCatEngine3D {
         act.kind === 'groom' &&
         ((act.side < 0 && isLeft) || (act.side > 0 && !isLeft)) &&
         this.groomAmt > 0.08;
-      const activeForStretch = !activeForScruff && !activeForPeek && !activeForKey && !activeForMouse && this.stretchAmt > 0.10;
-      const activeForKnead = !activeForScruff && !activeForPeek && !activeForKey && !activeForMouse && this.kneadAmt > 0.10;
+      const activeForGreet =
+        !activeForScruff &&
+        !activeForPeek &&
+        !activeForKey &&
+        this.coworkGreet !== null &&
+        !this.privacyMode &&
+        (this.coworkGreet.kind === 'highfive' || this.coworkGreet.kind === 'hiss') &&
+        ((this.coworkGreet.side > 0 && !isLeft) || (this.coworkGreet.side < 0 && isLeft));
+      const activeForStretch = !activeForScruff && !activeForPeek && !activeForKey && !activeForMouse && !activeForGreet && this.stretchAmt > 0.10;
+      const activeForKnead = !activeForScruff && !activeForPeek && !activeForKey && !activeForMouse && !activeForGreet && this.kneadAmt > 0.10;
 
       const wantTuck =
         !activeForMouse &&
@@ -4271,6 +4440,7 @@ export class KuroCatEngine3D {
         !activeForScruff &&
         !activeForPeek &&
         !activeForGroom &&
+        !activeForGreet &&
         !activeForStretch &&
         !activeForKnead
           ? 1
@@ -4326,6 +4496,31 @@ export class KuroCatEngine3D {
           }
         }
         this.tmpV1.applyMatrix4(this.headMount.matrixWorld);
+        paw.pos.copy(paw.spring.step(this.tmpV1, dt));
+        paw.last.copy(paw.pos);
+        return;
+      }
+
+      if (activeForGreet && this.coworkGreet) {
+        const g = this.coworkGreet;
+        const gu = clamp((t - g.t0) / g.dur, 0, 1);
+        if (g.kind === 'highfive') {
+          const reach = gu < 0.25 ? gu / 0.25 : gu < 0.68 ? 1 : Math.max(0, (1 - gu) / 0.32);
+          const clapPop = gu >= 0.32 && gu <= 0.46 ? Math.sin(((gu - 0.32) / 0.14) * Math.PI) * 0.12 : 0;
+          this.tmpV1.set(
+            this.homePos.x + g.side * (0.34 + reach * 0.50 + clapPop),
+            0.35 + reach * 0.72,
+            this.homePos.z + 0.54 + reach * 0.10,
+          );
+        } else {
+          // Defensive hiss paw swipe toward center!
+          const swipe = gu < 0.72 ? Math.sin(gu * Math.PI * 5) : 0;
+          this.tmpV1.set(
+            this.homePos.x + g.side * (0.48 + Math.abs(swipe) * 0.24),
+            0.66 + swipe * 0.16,
+            this.homePos.z + 0.58,
+          );
+        }
         paw.pos.copy(paw.spring.step(this.tmpV1, dt));
         paw.last.copy(paw.pos);
         return;

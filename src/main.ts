@@ -24,6 +24,7 @@ import {
   CoWorkClient,
   generateRoomCode,
   normalizeRoomCode,
+  pickCoWorkGreetKind,
   type CoworkInteractAction,
   type CoworkLayout,
   type CoworkMode,
@@ -384,8 +385,26 @@ const coworkClient = new CoWorkClient({
     void invoke('cowork_report_status', { status }).catch(() => {});
   },
   onPeerJoined: (peer) => {
+    const greetKind = pickCoWorkGreetKind(coworkClient.getLocalPeerId(), peer.peerId);
     syncCoworkStageVisuals();
-    coworkDesk.onPeerJoined(peer);
+    coworkDesk.onPeerJoined(peer, greetKind);
+    const localTarget = active3d && engine3d ? engine3d : engine;
+    localTarget.triggerCoWorkGreet(greetKind, 1);
+    if (greetKind === 'hiss') {
+      agentCompanion.handleEvent({
+        kind: 'bubble',
+        text: t('cowork.greet_hiss_local'),
+        ttlMs: 2600,
+      });
+      if (settings.soundEnabled) catAudio.playTailFlick(true);
+    } else if (greetKind === 'cuddle') {
+      if (settings.soundEnabled) {
+        catAudio.setPurrIntensity(0.75, 'normal');
+        window.setTimeout(() => catAudio.setPurrIntensity(0), 1800);
+      }
+    } else if (greetKind === 'sniff') {
+      if (settings.soundEnabled) catAudio.playBoopSneeze();
+    }
     if (privacyActive) {
       coworkClient.sendPrivacy(true);
     }

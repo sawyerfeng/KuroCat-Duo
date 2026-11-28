@@ -10,6 +10,7 @@ import type { KeyboardLayoutId } from './keyboardLayout';
 import type { CollarColorId, KuroCatEngine3D } from './catEngine3d';
 import type {
   CoworkBubbleEvent,
+  CoWorkGreetKind,
   CoworkInputEvent,
   CoworkInteractAction,
   CoworkLayout,
@@ -89,6 +90,8 @@ export class CoWorkDeskController {
   private peerStatusDotTimer: number | null = null;
   private pendingJoinWelcome = false;
   private joinWelcomeFallbackTimer: number | null = null;
+  private activeGreetKind: CoWorkGreetKind | null = null;
+  private activeGreetAt = 0;
 
   // Shared Pomodoro timer state
   private pomoState: 'idle' | 'start' | 'break' = 'idle';
@@ -200,9 +203,11 @@ export class CoWorkDeskController {
     this.updateNameplates();
   }
 
-  public onPeerJoined(peer: CoworkPeerInfo): void {
+  public onPeerJoined(peer: CoworkPeerInfo, greetKind?: CoWorkGreetKind): void {
     this.peerConnected = true;
     this.peerPrivacy = false;
+    this.activeGreetKind = greetKind ?? null;
+    this.activeGreetAt = performance.now();
     this.peerProfile = { ...DEFAULT_PEER_PROFILE };
     if (peer.profile && Object.keys(peer.profile).length > 0) {
       this.applyPeerProfile(peer.profile, peer.nickname);
@@ -211,7 +216,11 @@ export class CoWorkDeskController {
     }
     this.updateWaitingVisibility();
     this.updateNameplates();
-    this.getActivePeerEngine()?.triggerHappyDemo?.(1.6);
+    if (this.activeGreetKind) {
+      this.getActivePeerEngine()?.triggerCoWorkGreet?.(this.activeGreetKind, -1);
+    } else {
+      this.getActivePeerEngine()?.triggerHappyDemo?.(1.6);
+    }
 
     if (this.peerProfile.nickname.trim()) {
       this.pendingJoinWelcome = false;
@@ -233,11 +242,25 @@ export class CoWorkDeskController {
   }
 
   private showJoinWelcomeBubble(): void {
+    const name = this.getPeerDisplayName();
+    let emoji = '👋';
+    let text = t('cowork.peer_joined_bubble', { name });
+    if (this.activeGreetKind === 'hiss') {
+      emoji = '💢';
+      text = t('cowork.greet_hiss_bubble', { name });
+    } else if (this.activeGreetKind === 'cuddle') {
+      emoji = '💕';
+      text = t('cowork.greet_cuddle_bubble', { name });
+    } else if (this.activeGreetKind === 'highfive') {
+      emoji = '🐾';
+      text = t('cowork.greet_highfive_bubble', { name });
+    } else if (this.activeGreetKind === 'sniff') {
+      emoji = '👃';
+      text = t('cowork.greet_sniff_bubble', { name });
+    }
     this.showPeerBubble({
-      emoji: '👋',
-      text: t('cowork.peer_joined_bubble', {
-        name: this.getPeerDisplayName(),
-      }),
+      emoji,
+      text,
       ttlMs: 3600,
     });
   }
@@ -246,6 +269,7 @@ export class CoWorkDeskController {
     this.peerConnected = false;
     this.peerPrivacy = false;
     this.pendingJoinWelcome = false;
+    this.activeGreetKind = null;
     if (this.joinWelcomeFallbackTimer !== null) {
       window.clearTimeout(this.joinWelcomeFallbackTimer);
       this.joinWelcomeFallbackTimer = null;
@@ -641,6 +665,9 @@ export class CoWorkDeskController {
         this.peerEngine2d?.resize();
         this.peerEngine2d?.start();
         this.peerActive3d = false;
+        if (this.activeGreetKind && performance.now() - this.activeGreetAt < 900) {
+          this.peerEngine2d?.triggerCoWorkGreet(this.activeGreetKind, -1);
+        }
       }
       return;
     }
@@ -657,6 +684,9 @@ export class CoWorkDeskController {
           this.peerEngine3d.resize();
           this.peerEngine3d.start();
           this.peerActive3d = true;
+          if (this.activeGreetKind && performance.now() - this.activeGreetAt < 900) {
+            this.peerEngine3d.triggerCoWorkGreet(this.activeGreetKind, -1);
+          }
         }
         return;
       }

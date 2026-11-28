@@ -8,6 +8,28 @@ export type CoworkLayout = 'shared' | 'dual';
 export type CoworkRenderMode = '2d' | '3d';
 export type CoworkHeadphoneMode = 'auto' | 'on' | 'off';
 export type CoworkInteractAction = 'pet' | 'boop' | 'poke' | 'chin' | 'wake' | 'wave';
+export type CoWorkGreetKind = 'hiss' | 'cuddle' | 'highfive' | 'sniff';
+
+const COWORK_GREET_KINDS: readonly CoWorkGreetKind[] = ['hiss', 'cuddle', 'highfive', 'sniff'];
+
+/**
+ * Deterministically picks the same random room-join greeting event on both peers
+ * from their ephemeral per-session peer IDs (zero extra network round-trip, fresh every session).
+ */
+export function pickCoWorkGreetKind(peerA: string, peerB: string): CoWorkGreetKind {
+  const a = (peerA || '').trim();
+  const b = (peerB || '').trim();
+  if (!a || !b) {
+    return COWORK_GREET_KINDS[Math.floor(Math.random() * COWORK_GREET_KINDS.length)];
+  }
+  const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return COWORK_GREET_KINDS[h % COWORK_GREET_KINDS.length];
+}
 
 export interface CoworkPeerProfile {
   nickname: string;
@@ -404,6 +426,10 @@ export class CoWorkClient {
 
   public isPeerConnected(): boolean {
     return this.peerConnected;
+  }
+
+  public getLocalPeerId(): string {
+    return this.peerId;
   }
 
   public updateProfile(profile: CoworkPeerProfile): void {
