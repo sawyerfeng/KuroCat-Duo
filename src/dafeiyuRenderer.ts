@@ -12,6 +12,7 @@ export interface DaFeiYuLayout {
   kbTiltRad: number;
   mouseBtnX: number;
   mouseBtnY: number;
+  mouseSide?: 'left' | 'right';
   cursor: { x: number; y: number } | null;
   mouseNX: number;
   mouseLeft: boolean;
@@ -181,6 +182,14 @@ export class DaFeiYuRenderer {
     this.leftHand.lastAt = -10000;
   }
 
+  public resetMouseHand(side: 'left' | 'right'): void {
+    if (side === 'right') {
+      this.rightHand.lastAt = -10000;
+    } else {
+      this.leftHand.lastAt = -10000;
+    }
+  }
+
   public onMouseAction(now: number = performance.now()): void {
     this.lastMouseClickAt = now;
   }
@@ -249,16 +258,20 @@ export class DaFeiYuRenderer {
       this.ripples.push({ x: pt.x, y: pt.y, r: 2, life: 0.85 });
       this.spawnParticles(pt.x, pt.y - 8, 3, true);
     } else if (mouseBusy) {
-      // Simultaneous mouse + keyboard: left hand stays glued on mouse, right hand taps main keyboard!
-      const shiftBase = layout.is108 ? -88 : -38;
+      // Simultaneous mouse + keyboard: mouse hand stays glued on mouse, opposite hand taps main keyboard!
+      const rightMouse = layout.mouseSide === 'right';
+      const shiftBase = (rightMouse ? 1 : -1) * (layout.is108 ? 88 : 38);
       const curCharX = charX + shiftBase;
-      const comfortX = Math.max(curCharX - 10, Math.min(curCharX + 92, pt.x));
+      const comfortX = rightMouse
+        ? Math.max(curCharX - 92, Math.min(curCharX + 10, pt.x))
+        : Math.max(curCharX - 10, Math.min(curCharX + 92, pt.x));
       const comfortY = Math.min(layout.kbCenterY + 6, pt.y);
-      this.rightHand.tx = comfortX;
-      this.rightHand.ty = comfortY;
-      this.rightHand.lastAt = now;
-      this.rightHand.squash = 1;
-      this.rightHand.heldVks.add(vk);
+      const typingHand = rightMouse ? this.leftHand : this.rightHand;
+      typingHand.tx = comfortX;
+      typingHand.ty = comfortY;
+      typingHand.lastAt = now;
+      typingHand.squash = 1;
+      typingHand.heldVks.add(vk);
     } else {
       // Cozy two-handed typing with gentle micro-sway (±5.5°)
       this.bodyTiltTarget = normX * 0.095;
@@ -397,9 +410,10 @@ export class DaFeiYuRenderer {
       this.bodyTiltTarget = shySway;
       this.bodyDiveY *= Math.exp(-9 * dt);
     } else if (mouseMode) {
-      const baseShift = layout.is108 ? -125 : -38;
+      const rightMouse = layout.mouseSide === 'right';
+      const baseShift = (rightMouse ? 1 : -1) * (layout.is108 ? 125 : 38);
       this.bodyShiftTarget = baseShift + (layout.mouseNX - 0.5) * 12;
-      this.bodyTiltTarget = -0.10;
+      this.bodyTiltTarget = rightMouse ? 0.10 : -0.10;
       this.bodyDiveY += (8 - this.bodyDiveY) * (1 - Math.exp(-10 * dt));
     } else if (!isTyping) {
       this.bodyShiftTarget = 0;
@@ -927,12 +941,14 @@ export class DaFeiYuRenderer {
     }
 
     // 3) Pure round chibi hands (covering closed eyes in privacyMode!)
+    const rightMouse = layout.mouseSide === 'right';
     const leftTyping =
       !layout.privacyMode &&
-      !mouseMode &&
+      !(mouseMode && !rightMouse) &&
       (now - this.leftHand.lastAt < 380 || this.leftHand.heldVks.size > 0);
     const rightTyping =
       !layout.privacyMode &&
+      !(mouseMode && rightMouse) &&
       (now - this.rightHand.lastAt < 380 || this.rightHand.heldVks.size > 0);
 
     let lTargetX: number;
@@ -954,8 +970,8 @@ export class DaFeiYuRenderer {
       rTargetX = shR.x + 14;
       rTargetY = shR.y + 4 - cheer;
     } else {
-      if (mouseMode) {
-        const pressOff = layout.mouseLeft || layout.mouseRight ? 2.5 : 0;
+      const pressOff = layout.mouseLeft || layout.mouseRight ? 2.5 : 0;
+      if (mouseMode && !rightMouse) {
         lTargetX = layout.mouseBtnX;
         lTargetY = layout.mouseBtnY + pressOff;
       } else if (leftTyping) {
@@ -965,7 +981,10 @@ export class DaFeiYuRenderer {
         lTargetX = shL.x - 15;
         lTargetY = shL.y + 34;
       }
-      if (rightTyping) {
+      if (mouseMode && rightMouse) {
+        rTargetX = layout.mouseBtnX;
+        rTargetY = layout.mouseBtnY + pressOff;
+      } else if (rightTyping) {
         rTargetX = this.rightHand.tx;
         rTargetY = this.rightHand.ty;
       } else {

@@ -559,6 +559,7 @@ export class KeyboardAndMouse3D {
 
   private layoutId: KeyboardLayoutId = '65';
   private orientation: KeyboardOrientation = 'cat';
+  private sharedDeskPose: 'solo' | 'left' | 'right' = 'solo';
   private hitColor = new THREE.Color('#d4f044');
   private rightBtnColor = new THREE.Color('#ff7b3b');
   private boardH = 0.115;
@@ -823,7 +824,6 @@ export class KeyboardAndMouse3D {
     const isCatFacing = orientation === 'cat';
 
     // Keep mouse cat-facing in both keyboard orientations (#92) so the paw rests on the palm heel without covering RMB
-    this.mouseShape.rotation.y = -0.10;
     this.mouseLabelLMat.map = makeMouseLabelTexture('L', true);
     this.mouseLabelRMat.map = makeMouseLabelTexture('R', true);
     this.mouseLabelLMat.needsUpdate = true;
@@ -837,8 +837,7 @@ export class KeyboardAndMouse3D {
     this.boardH = 0.112;
     this.capH = is108 ? 0.048 : 0.056;
 
-    this.boardGroup.position.set(0.24, 0.015, 1.08);
-    this.mouseHome.set(is108 ? -1.46 : -1.16, 0.015, 0.96);
+    this.applyDeskPosePositions();
 
     // Soft grounded desk shadow under keyboard
     const kbShadowGeo = new THREE.PlaneGeometry(W * 1.18, D * 1.38);
@@ -964,6 +963,33 @@ export class KeyboardAndMouse3D {
 
     this.deskGroup.updateMatrixWorld(false);
     this.boardGroup.updateMatrixWorld(false);
+  }
+
+  private applyDeskPosePositions(): void {
+    const is108 = this.layoutId === '108';
+    if (this.sharedDeskPose === 'solo') {
+      this.boardGroup.position.set(0.24, 0.015, 1.08);
+      this.mouseHome.set(is108 ? -1.46 : -1.16, 0.015, 0.96);
+      this.mouseShape.rotation.y = -0.10;
+    } else if (this.sharedDeskPose === 'left') {
+      this.boardGroup.position.set(0.0, 0.015, 1.08);
+      this.mouseHome.set(is108 ? -1.72 : -1.46, 0.015, 0.96);
+      this.mouseShape.rotation.y = -0.10;
+    } else {
+      this.boardGroup.position.set(0.0, 0.015, 1.08);
+      this.mouseHome.set(is108 ? 1.72 : 1.46, 0.015, 0.96);
+      this.mouseShape.rotation.y = 0.10;
+    }
+    this.mouseGroup.position.copy(this.mouseHome).add(this.mouseOffset);
+    this.deskGroup.updateMatrixWorld(false);
+    this.boardGroup.updateMatrixWorld(false);
+    this.mouseGroup.updateMatrixWorld(false);
+  }
+
+  public setSharedDeskPose(pose: 'solo' | 'left' | 'right'): void {
+    if (this.sharedDeskPose === pose) return;
+    this.sharedDeskPose = pose;
+    this.applyDeskPosePositions();
   }
 
   public getLayoutId(): KeyboardLayoutId {

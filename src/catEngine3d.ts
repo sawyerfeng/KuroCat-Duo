@@ -2488,6 +2488,14 @@ export class KuroCatEngine3D {
     this.lastCamKey = '';
   }
 
+  private isRightSideMouse(): boolean {
+    return this.coworkSharedPose === 'right';
+  }
+
+  private getMousePaw(): PawTrack3D {
+    return this.isRightSideMouse() ? this.paws.R : this.paws.L;
+  }
+
   public setCoWorkSharedPose(pose: 'solo' | 'left' | 'right'): void {
     if (this.coworkSharedPose === pose) return;
     this.coworkSharedPose = pose;
@@ -2505,6 +2513,7 @@ export class KuroCatEngine3D {
       this.deskHiddenForShared = false;
     }
     this.catRoot.position.copy(this.homePos);
+    this.desk.setSharedDeskPose(pose);
     this.applySharedDeskVisibility();
     this.lastCamKey = '';
     this.wakeRendering();
@@ -2523,8 +2532,10 @@ export class KuroCatEngine3D {
   }
 
   private applySharedDeskVisibility(): void {
+    // Only hide the shared keyboard on the right partner canvas (keeping it as an invisible depth occluder),
+    // while keeping the partner's own right-side mouse 100% visible!
     const occluderOnly = this.deskHiddenForShared;
-    this.desk.deskGroup.traverse((obj) => {
+    this.desk.boardGroup.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
       const isFloorShadow =
         obj.geometry instanceof THREE.PlaneGeometry &&
@@ -3021,7 +3032,13 @@ export class KuroCatEngine3D {
 
     const mousingNow = this.isMousing();
     const isLeftSideScreen = k.x < 0.05;
-    const pawKey: 'L' | 'R' = mousingNow ? 'R' : isLeftSideScreen ? 'L' : 'R';
+    const pawKey: 'L' | 'R' = mousingNow
+      ? this.isRightSideMouse()
+        ? 'L'
+        : 'R'
+      : isLeftSideScreen
+        ? 'L'
+        : 'R';
     const paw = this.paws[pawKey];
     paw.from.copy(paw.pos);
     paw.keyId = k.spec.id;
@@ -3083,7 +3100,7 @@ export class KuroCatEngine3D {
 
     this.desk.setMouseNormalized(clamp(nx, 0, 1), clamp(ny, 0, 1));
     this.lastMouse = this.elapsed;
-    this.paws.L.lastActive = this.elapsed;
+    this.getMousePaw().lastActive = this.elapsed;
   }
 
   public onWindowCursor(relX: number, relY: number, overCat: boolean): void {
@@ -3122,7 +3139,7 @@ export class KuroCatEngine3D {
   public onMouseDown(btn: string): void {
     this.wake('abrupt');
     this.lastMouse = this.elapsed;
-    this.paws.L.lastActive = this.elapsed;
+    this.getMousePaw().lastActive = this.elapsed;
     if (btn === 'left') this.leftMouseDown = true;
     if (btn === 'right') this.rightMouseDown = true;
     if (btn === 'middle') this.desk.pulseScrollWheel();
@@ -3137,7 +3154,7 @@ export class KuroCatEngine3D {
   public onMouseWheel(): void {
     this.wake('abrupt');
     this.lastMouse = this.elapsed;
-    this.paws.L.lastActive = this.elapsed;
+    this.getMousePaw().lastActive = this.elapsed;
     this.desk.pulseScrollWheel();
   }
 
@@ -3173,7 +3190,7 @@ export class KuroCatEngine3D {
       this.desk.setMouseNormalized(clamp(nx, 0, 1), clamp(ny, 0, 1));
       if (this.elapsed - this.lastKey > 0.45) {
         this.lastMouse = this.elapsed;
-        this.paws.L.lastActive = this.elapsed;
+        this.getMousePaw().lastActive = this.elapsed;
       }
     }
 
@@ -3763,7 +3780,7 @@ export class KuroCatEngine3D {
     let targetShift = 0;
     if (scruff > 0.08) targetShift = -this.scruffSwing * 0.19 * scruff;
     else if (peekWanted) targetShift = 0;
-    else if (mousing) targetShift = -0.24;
+    else if (mousing) targetShift = this.isRightSideMouse() ? 0.24 : -0.24;
     else if (striking && striking.keyId) {
       const kt = this.desk.keyTopWorld(striking.keyId, this.tmpV1);
       targetShift = clamp((kt.x - 0.14) * 0.15, -0.22, 0.22);
@@ -4227,7 +4244,8 @@ export class KuroCatEngine3D {
     // 9) Sleek Unified KuroCat Arms + Cozy Tucked Idle Belly Paws + Scruff / Edge-Peek Grip / Groom / Stretch / Knead!
     this.headMount.updateMatrixWorld(false);
     const updatePaw = (paw: PawTrack3D, isLeft: boolean) => {
-      const activeForMouse = isLeft && mousing && scruff < 0.12 && peek < 0.25;
+      const isMousePaw = this.isRightSideMouse() ? !isLeft : isLeft;
+      const activeForMouse = isMousePaw && mousing && scruff < 0.12 && peek < 0.25;
       const activeForKey =
         Boolean(paw.keyId && (paw.down || t - paw.t0 < 0.52)) &&
         !this.asleep &&
@@ -4375,7 +4393,7 @@ export class KuroCatEngine3D {
       arm.hand.copy(pawTrack.pos);
 
       const tuck = pawTrack.tuckWeight;
-      const onMouse = arm.s < 0 && mousing;
+      const onMouse = (this.isRightSideMouse() ? arm.s > 0 : arm.s < 0) && mousing;
       const reach = arm.shoulder.distanceTo(arm.hand);
       const flareScale = (1 - tuck * 0.85) * (1 - scruffBlend * 0.86);
       const lift =
