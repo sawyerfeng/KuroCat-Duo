@@ -79,6 +79,9 @@ export class CoWorkDeskController {
   private peerEngine2d: KuroCatEngine | null = null;
   private peerEngine3d: KuroCatEngine3D | null = null;
   private loadingPeer3d: Promise<void> | null = null;
+  private peer3dGen = 0;
+  private peer3dRecoverTimer: number | null = null;
+  private peer3dLossCount = 0;
   private peerActive3d = false;
   private webglUnavailable = false;
   private enabled = false;
@@ -122,6 +125,7 @@ export class CoWorkDeskController {
     this.els = els;
     this.hooks = hooks;
     this.peerCanvas3d = els.peerCanvas3d;
+    this.bindPeerCanvas3dListeners(this.peerCanvas3d);
     this.peerDockHighFiveBtn = els.peerInteractDockEl.querySelector<HTMLButtonElement>(
       '#btn-peer-dock-highfive',
     );
@@ -200,10 +204,14 @@ export class CoWorkDeskController {
       return;
     }
 
+    this.els.peerCanvas2d.classList.remove('hidden');
+    this.peerCanvas3d.classList.add('hidden');
     this.ensurePeer2dEngine();
     this.updateWaitingVisibility();
     this.updateNameplates();
     this.syncPeerEnginesState();
+    this.peerEngine2d?.resize();
+    this.peerEngine2d?.start();
     this.activatePeerRenderEngine();
     this.resize();
   }
@@ -850,12 +858,61 @@ export class CoWorkDeskController {
     );
   }
 
-  private ensurePeer2dEngine(): void {
-    if (this.peerEngine2d) return;
-    this.peerEngine2d = new KuroCatEngine(this.els.peerCanvas2d, { containerSized: true });
-    this.peerEngine2d.showKeyBubbles = false;
+  private bindPeerCanvas3dListeners(el: HTMLCanvasElement): void {
+    el.addEventListener('webglcontextlost', (ev) => {
+      ev.preventDefault();
+      if (el !== this.peerCanvas3d) return;
+      this.handlePeerContextLost(this.peerEngine3d);
+    });
+  }
+
+  private clearPeer3dRecoverTimer(): void {
+    if (this.peer3dRecoverTimer !== null) {
+      window.clearTimeout(this.peer3dRecoverTimer);
+      this.peer3dRecoverTimer = null;
+    }
+  }
+
+  private handlePeerContextLost(lostEngine: KuroCatEngine3D | null): void {
+    if (lostEngine && this.peerEngine3d && lostEngine !== this.peerEngine3d) return;
+    this.clearPeer3dRecoverTimer();
+    this.peer3dLossCount += 1;
+    // Immediately fall back to live 2D canvas so the partner model NEVER disappears!
+    if (this.peerEngine3d) {
+      this.disposePeer3d();
+    } else {
+      this.peerActive3d = false;
+      this.peerCanvas3d.classList.add('hidden');
+    }
+    if (!this.enabled) return;
+    this.els.peerCanvas2d.classList.remove('hidden');
+    this.ensurePeer2dEngine();
     this.syncPeerEnginesState();
-    this.peerEngine2d.start();
+    this.peerEngine2d?.resize();
+    this.peerEngine2d?.start();
+
+    if (this.peer3dLossCount >= 3) {
+      console.warn('Peer 3D WebGL context lost repeatedly; staying on 2D renderer.');
+      this.webglUnavailable = true;
+      return;
+    }
+    this.peer3dRecoverTimer = window.setTimeout(() => {
+      this.peer3dRecoverTimer = null;
+      if (this.enabled && this.wantsPeer3D() && !this.peerEngine3d && !this.loadingPeer3d) {
+        this.activatePeerRenderEngine();
+      }
+    }, 400);
+  }
+
+  private ensurePeer2dEngine(): void {
+    if (!this.peerEngine2d) {
+      this.peerEngine2d = new KuroCatEngine(this.els.peerCanvas2d, { containerSized: true });
+      this.peerEngine2d.showKeyBubbles = false;
+    }
+    this.syncPeerEnginesState();
+    if (!this.peerActive3d) {
+      this.peerEngine2d.start();
+    }
   }
 
   private syncPeerEnginesState(): void {
@@ -929,17 +986,19 @@ export class CoWorkDeskController {
     if (!this.enabled) return;
     const want3d = this.wantsPeer3D();
     if (!want3d) {
-      if (this.peerActive3d) {
-        this.peerEngine3d?.stop();
-        this.peerCanvas3d.classList.add('hidden');
-        this.els.peerCanvas2d.classList.remove('hidden');
-        this.ensurePeer2dEngine();
-        this.peerEngine2d?.resize();
-        this.peerEngine2d?.start();
-        this.peerActive3d = false;
-        if (this.activeGreetKind && performance.now() - this.activeGreetAt < 900) {
-          this.peerEngine2d?.triggerCoWorkGreet(this.activeGreetKind, -1);
-        }
+      this.clearPeer3dRecoverTimer();
+      const was3d = this.peerActive3d;
+      if (this.peerEngine3d) {
+        this.peerEngine3d.stop();
+      }
+      this.peerActive3d = false;
+      this.peerCanvas3d.classList.add('hidden');
+      this.els.peerCanvas2d.classList.remove('hidden');
+      this.ensurePeer2dEngine();
+      this.peerEngine2d?.resize();
+      this.peerEngine2d?.start();
+      if (was3d && this.activeGreetKind && performance.now() - this.activeGreetAt < 900) {
+        this.peerEngine2d?.triggerCoWorkGreet(this.activeGreetKind, -1);
       }
       return;
     }
@@ -965,14 +1024,19 @@ export class CoWorkDeskController {
     }
 
     if (!this.loadingPeer3d) {
+      const myGen = ++this.peer3dGen;
+      const targetCanvas = this.peerCanvas3d;
       this.loadingPeer3d = import('./catEngine3d')
         .then(({ KuroCatEngine3D }) => {
-          if (!this.enabled) return;
-          const created = new KuroCatEngine3D(this.peerCanvas3d, { embedded: false });
+          if (!this.enabled || myGen !== this.peer3dGen || targetCanvas !== this.peerCanvas3d || !this.wantsPeer3D()) {
+            return;
+          }
+          const created = new KuroCatEngine3D(targetCanvas, { embedded: false });
           if (created.isContextLost()) {
             created.dispose();
             throw new Error('Peer WebGL context lost immediately');
           }
+          created.onContextLost = () => this.handlePeerContextLost(created);
           this.peerEngine3d = created;
           this.peerCanvas3d.style.opacity = this.localOpacity;
           this.activatePeerRenderEngine();
@@ -982,10 +1046,12 @@ export class CoWorkDeskController {
           this.webglUnavailable = true;
           this.peerActive3d = false;
           this.peerCanvas3d.classList.add('hidden');
-          this.els.peerCanvas2d.classList.remove('hidden');
-          this.ensurePeer2dEngine();
-          this.peerEngine2d?.resize();
-          this.peerEngine2d?.start();
+          if (this.enabled) {
+            this.els.peerCanvas2d.classList.remove('hidden');
+            this.ensurePeer2dEngine();
+            this.peerEngine2d?.resize();
+            this.peerEngine2d?.start();
+          }
         })
         .finally(() => {
           this.loadingPeer3d = null;
@@ -994,10 +1060,13 @@ export class CoWorkDeskController {
   }
 
   private disposePeer3d(): void {
+    this.peer3dGen += 1;
+    this.clearPeer3dRecoverTimer();
     if (!this.peerEngine3d) return;
     const old = this.peerEngine3d;
     this.peerEngine3d = null;
     this.peerActive3d = false;
+    old.onContextLost = null;
     old.dispose();
     const fresh = document.createElement('canvas');
     fresh.id = 'peer-canvas-3d';
@@ -1005,6 +1074,7 @@ export class CoWorkDeskController {
     fresh.style.opacity = this.localOpacity;
     this.peerCanvas3d.replaceWith(fresh);
     this.peerCanvas3d = fresh;
+    this.bindPeerCanvas3dListeners(fresh);
   }
 
   private stopAndDisposePeer(): void {

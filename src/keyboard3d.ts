@@ -1152,7 +1152,7 @@ export class KeyboardAndMouse3D {
     this.mouseShape.scale.set(1 + 0.03 * anyPress, 1 - 0.10 * anyPress, 1);
   }
 
-  public dispose(): void {
+  public dispose(clearSharedCaches = true): void {
     this.deskGroup.traverse((obj: THREE.Object3D) => {
       const mesh = obj as THREE.Mesh;
       if (mesh.geometry) mesh.geometry.dispose();
@@ -1172,6 +1172,8 @@ export class KeyboardAndMouse3D {
     this.capSideMat.dispose();
     this.chassisMat.dispose();
     this.kbShadowMat.dispose();
-    disposeKeyboardCaches();
+    if (clearSharedCaches) {
+      disposeKeyboardCaches();
+    }
   }
 }

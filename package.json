@@ -1,6 +1,6 @@
 {
   "name": "kurocat-duo",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "private": true,
   "description": "Two-player co-working desktop cat companion for Windows, macOS, and Linux",
   "type": "module",

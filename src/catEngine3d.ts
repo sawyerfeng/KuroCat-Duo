@@ -167,6 +167,7 @@ function withTowardEye(mat: THREE.Material, lift: number): THREE.Material {
 
 const spriteTexCache = new Map<string, { tex: THREE.CanvasTexture; aspect: number }>();
 const MAX_POPUP_TEX_CACHE = 48;
+let activeEngine3dInstances = 0;
 
 function disposeSpriteTexCache(): void {
   for (const entry of spriteTexCache.values()) {
@@ -1056,12 +1057,14 @@ export class KuroCatEngine3D {
   private fpsCap = 0;
   private sleepTrimSent = false;
   public onDeepSleep: (() => void) | null = null;
+  public onContextLost: (() => void) | null = null;
   private readonly handleContextRestored = (): void => {
     this.applyChromaKeyState();
     this.wakeRendering();
   };
 
   constructor(canvas: HTMLCanvasElement, options?: { embedded?: boolean }) {
+    activeEngine3dInstances += 1;
     this.canvas = canvas;
     this.embedded = Boolean(options?.embedded);
     this.renderer = new THREE.WebGLRenderer({
@@ -2349,28 +2352,37 @@ export class KuroCatEngine3D {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    activeEngine3dInstances = Math.max(0, activeEngine3dInstances - 1);
+    const isLastInstance = activeEngine3dInstances === 0;
     this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.stop();
-    this.desk.dispose();
+    this.desk.dispose(isLastInstance);
     this.scene.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (mesh.geometry) mesh.geometry.dispose();
+      const isSprite = obj instanceof THREE.Sprite;
       const mat = mesh.material;
       if (Array.isArray(mat)) {
         for (const m of mat) {
-          const anyMat = m as unknown as { map?: THREE.Texture | null };
-          anyMat.map?.dispose();
+          if (!isSprite) {
+            const anyMat = m as unknown as { map?: THREE.Texture | null };
+            anyMat.map?.dispose();
+          }
           m.dispose();
         }
       } else if (mat) {
-        const anyMat = mat as unknown as { map?: THREE.Texture | null };
-        anyMat.map?.dispose();
+        if (!isSprite) {
+          const anyMat = mat as unknown as { map?: THREE.Texture | null };
+          anyMat.map?.dispose();
+        }
         mat.dispose();
       }
     });
     this.capGeoStart.dispose();
     this.capGeoEnd.dispose();
-    disposeSpriteTexCache();
+    if (isLastInstance) {
+      disposeSpriteTexCache();
+    }
     this.renderer.dispose();
     try {
       this.renderer.forceContextLoss();
@@ -2381,6 +2393,11 @@ export class KuroCatEngine3D {
 
   private readonly renderFrame = (nowMs: number): void => {
     if (this.disposed) return;
+    if (this.isContextLost()) {
+      this.stop();
+      this.onContextLost?.();
+      return;
+    }
     const frameId = this.rafId;
     const workStart = performance.now();
 
