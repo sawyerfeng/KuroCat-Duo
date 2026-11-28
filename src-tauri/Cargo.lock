@@ -1789,8 +1789,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "kuro-cat-pet"
-version = "5.2.0"
+name = "kurocat-duo"
+version = "1.0.0"
 dependencies = [
  "block2",
  "objc2",

@@ -16,7 +16,7 @@
 #      users have to grant the permissions again after updating. The release still succeeds.
 set -euo pipefail
 
-CERT_NAME="${MACOS_SIGNING_CERT_NAME:-KuroCat Code Signing}"
+CERT_NAME="${MACOS_SIGNING_CERT_NAME:-KuroCatDuo Code Signing}"
 SECRET_HINT="Fix the secrets, or delete both of them to fall back to ad hoc signing."
 RCODESIGN_VERSION="0.29.0"
 RCODESIGN_URL="https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/${RCODESIGN_VERSION}/apple-codesign-${RCODESIGN_VERSION}-macos-universal.tar.gz"
@@ -177,7 +177,7 @@ sign_app() {
   requirement="$(print_requirement "$app")"
   echo "Designated requirement: $requirement"
   if [[ "$requirement" == *cdhash* ]]; then
-    warn "KuroCat is signed ad hoc, so users have to grant Accessibility and Input Monitoring again after every update. Set MACOS_SIGNING_CERT_P12_BASE64 and MACOS_SIGNING_CERT_PASSWORD to keep the grants."
+    warn "KuroCatDuo is signed ad hoc, so users have to grant Accessibility and Input Monitoring again after every update. Set MACOS_SIGNING_CERT_P12_BASE64 and MACOS_SIGNING_CERT_PASSWORD to keep the grants."
     step_summary "macOS signing: ad hoc. Users have to grant Accessibility and Input Monitoring again after updating."
   else
     step_summary "macOS signing: $requirement"

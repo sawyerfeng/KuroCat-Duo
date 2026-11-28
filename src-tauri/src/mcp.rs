@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const SERVER_NAME: &str = "kurocat";
+const SERVER_NAME: &str = "kurocat-duo";
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Real-time AI Coding Companion / pet interaction payload broadcast to both the desktop

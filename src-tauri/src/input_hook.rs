@@ -1575,7 +1575,7 @@ pub mod macos_hook {
                 .replace('"', "\\\"")
                 .replace('\n', "\\n");
             let script = format!(
-                "display dialog \"{}\" with title \"KuroCat 键盘监听诊断\" buttons {{\"确定\"}} default button \"确定\"",
+                "display dialog \"{}\" with title \"KuroCatDuo 键盘监听诊断\" buttons {{\"确定\"}} default button \"确定\"",
                 escaped
             );
             let _ = std::process::Command::new("osascript")
@@ -1603,7 +1603,7 @@ pub mod macos_hook {
         }
     }
 
-    const MACOS_BUNDLE_ID: &str = "com.kurocat.pet";
+    const MACOS_BUNDLE_ID: &str = "com.kurocat.duo";
 
     fn current_macos_app_bundle() -> Option<std::path::PathBuf> {
         let exe = std::env::current_exe().ok()?;

@@ -1,8 +1,8 @@
 {
-  "name": "kuro-cat-pet",
-  "version": "5.2.0",
+  "name": "kurocat-duo",
+  "version": "1.0.0",
   "private": true,
-  "description": "Adorable transparent black cat desktop typing & mouse companion for Windows and macOS",
+  "description": "Two-player co-working desktop cat companion for Windows, macOS, and Linux",
   "type": "module",
   "scripts": {
     "dev": "vite",

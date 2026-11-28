@@ -143,7 +143,7 @@ function saveDismissedVersion(version: string): void {
   }
 }
 
-let appVersion = '5.2.0';
+let appVersion = '1.0.0';
 let latestUpdateInfo: UpdateInfo | null = null;
 let updateBusy = false;
 let dismissedVersion: string | null = loadDismissedVersion();
@@ -904,7 +904,7 @@ function formatHeaderCatName(cat: CatSkinConfig): string {
     cat.emoji && displayName.startsWith(cat.emoji)
       ? displayName.slice(cat.emoji.length).trimStart()
       : displayName;
-  return `${emoji} KuroCat ${bareName}`;
+  return `${emoji} KuroCatDuo ${bareName}`;
 }
 
 function renderBreedPills(): void {
@@ -1379,7 +1379,7 @@ async function createDesktopShortcut(): Promise<void> {
       hint.textContent = t('menu.created_hint');
       hint.classList.add('copied');
       setTimeout(() => {
-        hint.textContent = 'KuroCat';
+        hint.textContent = 'KuroCatDuo';
         hint.classList.remove('copied');
       }, 1800);
     }
