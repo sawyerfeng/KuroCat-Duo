@@ -338,7 +338,11 @@ export class PrivacyInputSanitizer {
   }
 }
 
-function buildSocketUrl(baseUrl: string, wireRoomId: string): string | null {
+function buildSocketUrl(
+  baseUrl: string,
+  wireRoomId: string,
+  defaultPort?: number,
+): string | null {
   const trimmed = baseUrl.trim();
   if (!trimmed) return null;
   let normalized = trimmed;
@@ -351,6 +355,9 @@ function buildSocketUrl(baseUrl: string, wireRoomId: string): string | null {
   }
   try {
     const parsed = new URL(normalized);
+    if (defaultPort && !parsed.port && parsed.protocol === 'ws:') {
+      parsed.port = String(defaultPort);
+    }
     if (wireRoomId) {
       parsed.searchParams.set('room', wireRoomId);
     }
@@ -530,9 +537,10 @@ export class CoWorkClient {
       return { baseUrl: `ws://127.0.0.1:${port}`, room: effRoom };
     }
     const effRoom = room || 'LAN';
-    const checked = buildSocketUrl(cfg.lanHostUrl, '');
+    const defPort = cfg.lanPort >= 1024 ? cfg.lanPort : 27422;
+    const checked = buildSocketUrl(cfg.lanHostUrl, '', defPort);
     if (!checked) return { baseUrl: null, room: effRoom, error: 'host_url_required' };
-    return { baseUrl: cfg.lanHostUrl.trim(), room: effRoom };
+    return { baseUrl: checked, room: effRoom };
   }
 
   private clearTimers(): void {

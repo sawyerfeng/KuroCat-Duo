@@ -62,6 +62,13 @@ interface AppSettings {
   coworkLayout?: CoworkLayout;
 }
 
+interface TailscalePeerInfo {
+  name: string;
+  dnsName: string;
+  ip: string;
+  online: boolean;
+}
+
 interface CoworkHostInfo {
   running: boolean;
   port: number;
@@ -70,6 +77,11 @@ interface CoworkHostInfo {
   localUrl: string;
   roomPin: string;
   peerCount: number;
+  tailscaleIp?: string | null;
+  tailscaleDns?: string | null;
+  tailscaleWsUrl?: string | null;
+  tailscaleDnsWsUrl?: string | null;
+  tailscalePeers?: TailscalePeerInfo[];
 }
 
 interface UpdateInfo {
@@ -190,6 +202,10 @@ const coworkLanPinEl = document.getElementById('cowork-lan-pin') as HTMLInputEle
 const coworkLanHostUrlEl = document.getElementById('cowork-lan-host-url') as HTMLInputElement | null;
 const coworkLanJoinPinEl = document.getElementById('cowork-lan-join-pin') as HTMLInputElement | null;
 const coworkHostAddrEl = document.getElementById('cowork-host-addr') as HTMLSpanElement | null;
+const coworkTsHostBoxEl = document.getElementById('cowork-ts-host-box') as HTMLDivElement | null;
+const coworkTsHostAddrEl = document.getElementById('cowork-ts-host-addr') as HTMLSpanElement | null;
+const coworkTsPeersWrapEl = document.getElementById('cowork-ts-peers-wrap') as HTMLDivElement | null;
+const coworkTsPeersListEl = document.getElementById('cowork-ts-peers-list') as HTMLDivElement | null;
 const coworkCustomBubbleEl = document.getElementById('cowork-custom-bubble') as HTMLInputElement | null;
 
 let coworkStatus: CoworkStatusSnapshot = {
@@ -237,16 +253,49 @@ function renderCoworkStatus(): void {
   }
 }
 
+function renderTailscaleInfo(info: CoworkHostInfo | null): void {
+  const preferredTsUrl = info?.tailscaleDnsWsUrl || info?.tailscaleWsUrl || '';
+  if (coworkTsHostBoxEl && coworkTsHostAddrEl) {
+    coworkTsHostBoxEl.classList.toggle('hidden', !preferredTsUrl);
+    if (preferredTsUrl) {
+      coworkTsHostAddrEl.textContent = preferredTsUrl;
+      coworkTsHostAddrEl.title = info?.tailscaleWsUrl || preferredTsUrl;
+    }
+  }
+  if (coworkTsPeersWrapEl && coworkTsPeersListEl) {
+    const peers = Array.isArray(info?.tailscalePeers) ? info.tailscalePeers : [];
+    const port = info?.port || settings.coworkLanPort || 27422;
+    coworkTsPeersListEl.innerHTML = '';
+    if (peers.length === 0) {
+      coworkTsPeersWrapEl.classList.add('hidden');
+      return;
+    }
+    coworkTsPeersWrapEl.classList.remove('hidden');
+    for (const peer of peers.slice(0, 8)) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `cowork-ts-peer-btn${peer.online ? ' is-online' : ''}`;
+      const targetHost = peer.dnsName || peer.ip;
+      btn.dataset.tsPeerUrl = `ws://${targetHost}:${port}`;
+      btn.title = `ws://${peer.ip}:${port}`;
+      btn.textContent = `${peer.online ? '🟢' : '⚪'} ${peer.name}`;
+      coworkTsPeersListEl.appendChild(btn);
+    }
+  }
+}
+
 async function refreshCoworkHostInfo(): Promise<void> {
   try {
     coworkHostInfo = await invoke<CoworkHostInfo>('get_cowork_host_info');
     if (coworkHostAddrEl && coworkHostInfo) {
       coworkHostAddrEl.textContent = coworkHostInfo.wsUrl;
     }
+    renderTailscaleInfo(coworkHostInfo);
   } catch {
     if (coworkHostAddrEl) {
       coworkHostAddrEl.textContent = `ws://127.0.0.1:${settings.coworkLanPort || 27422}`;
     }
+    renderTailscaleInfo(null);
   }
 }
 
@@ -796,11 +845,24 @@ async function bootstrap(): Promise<void> {
     }
 
     const target = (e.target as HTMLElement).closest<HTMLElement>(
-      '[data-action], [data-breed], [data-rendermode], [data-collar], [data-headphonemode], [data-kblayout], [data-kborient], [data-tailmode], [data-fpscap], [data-livechroma], [data-coworkmode], [data-coworklayout], [data-cowork-bubble]',
+      '[data-action], [data-breed], [data-rendermode], [data-collar], [data-headphonemode], [data-kblayout], [data-kborient], [data-tailmode], [data-fpscap], [data-livechroma], [data-coworkmode], [data-coworklayout], [data-cowork-bubble], [data-ts-peer-url]',
     );
     if (!target) return;
 
     void initReadyPromise.then(() => {
+      const tsPeerUrl = target.dataset.tsPeerUrl;
+      if (tsPeerUrl) {
+        if (coworkLanHostUrlEl) coworkLanHostUrlEl.value = tsPeerUrl;
+        void applySettingsPatch({
+          ...readCoworkFormPatch(),
+          coworkMode: 'lan_join',
+          coworkLanHostUrl: tsPeerUrl,
+          coworkEnabled: true,
+        }).then(() => {
+          void invoke('cowork_action', { payload: { type: 'reconnect' } });
+        });
+        return;
+      }
       const coworkLayoutAttr = target.dataset.coworklayout;
       if (coworkLayoutAttr === 'shared' || coworkLayoutAttr === 'dual') {
         void applySettingsPatch({ ...readCoworkFormPatch(), coworkLayout: coworkLayoutAttr });
@@ -988,6 +1050,26 @@ async function bootstrap(): Promise<void> {
               setTimeout(() => {
                 btn.classList.remove('copied');
                 btn.textContent = t('cowork.btn_copy_addr');
+              }, 1600);
+            }
+          });
+          break;
+        }
+        case 'cowork-copy-ts-host': {
+          const addr =
+            coworkHostInfo?.tailscaleDnsWsUrl ||
+            coworkHostInfo?.tailscaleWsUrl ||
+            coworkTsHostAddrEl?.textContent ||
+            '';
+          if (!addr) break;
+          void copyText(addr).then(() => {
+            const btn = document.getElementById('btn-copy-ts-host');
+            if (btn) {
+              btn.textContent = t('menu.copied_hint');
+              btn.classList.add('copied');
+              setTimeout(() => {
+                btn.classList.remove('copied');
+                btn.textContent = t('cowork.btn_copy_ts');
               }, 1600);
             }
           });

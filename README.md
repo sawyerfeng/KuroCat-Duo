@@ -17,6 +17,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-22c55e?style=flat-square" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Based%20on-qianyiai%2FKuroCat%20v5.1.3-38bdf8?style=flat-square" alt="Based on KuroCat" />
     <img src="https://img.shields.io/badge/E2EE-AES--256--GCM-a855f7?style=flat-square" alt="E2EE AES-256-GCM" />
+    <img src="https://img.shields.io/badge/Tailscale-Native%20Support-6366f1?style=flat-square" alt="Tailscale Native Support" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-818cf8?style=flat-square" alt="Cross Platform" />
   </p>
 </div>
@@ -26,15 +27,23 @@
 
 ---
 
-## 🎬 实机效果演示
+## 🎬 实机效果演示（2D 经典 · 自动单/双切换 + E2EE 加密）
 
 <div align="center">
-  <img src="docs/cowork-demo.webp" alt="KuroCat Duo 双猫同桌共享键盘联机实机录屏" width="564" />
+  <img src="docs/cowork-demo-2d.webp" alt="KuroCat Duo 2D 双猫同桌共享键盘实机录屏" width="564" />
   <br />
   <sub>
-    全透明镂空叠加在编辑器上：等待入座 → 队友上线自动合体 → 双猫共敲共享键盘 → 双人番茄钟同步戴耳机 → 隔空摸头 → 输密码同步捂眼
+    全透明镂空叠加在编辑器上：纯单人 2D 小黑猫（420×440，无等待占位）→ 队友 E2EE 入座自动展开共享单键盘 → 双猫并肩狂敲 → 双人番茄钟同步戴耳机 → 隔空摸头 → 输密码同步捂眼 → 队友退出自动缩回单猫
   </sub>
 </div>
+
+<details>
+  <summary>✨ 查看 3D 立体版实机演示录屏</summary>
+  <br />
+  <div align="center">
+    <img src="docs/cowork-demo.webp" alt="KuroCat Duo 3D 双猫同桌共享键盘联机实机录屏" width="564" />
+  </div>
+</details>
 
 <br />
 
@@ -110,13 +119,20 @@
    - 填入相同的服务端地址和房间口令，点击 **保存并连接**。
 4. 双方连上后即刻自动从单猫合体为双猫同桌；之后每次开机自动重连，无需重复输入。
 
-### 方式二：局域网 / Tailscale 直连（同一 Wi-Fi 或组网，免服务器）
+### 方式二：Tailscale 专属直连 / 局域网直连（免公网服务器，零延迟）
 
+**内置 Tailscale 深度适配**（Windows / macOS / Linux 全支持，纯本地检测、零数据上报）：
+- **自动识别本机 Tailscale IP（`100.64.0.0/10`）与 MagicDNS（`*.ts.net`）**：在「局域网房主」面板中自动高亮显示专属 `Tailscale` 地址栏，支持一键复制发给队友；
+- **在线 Tailnet 设备一键直连**：在「局域网加入」面板中自动列出同一 Tailnet 下的在线设备，**点一下设备名即可自动填入地址并秒连**；
+- **极简地址补全**：手动输入裸 Tailscale IP（如 `100.64.1.23`）或 MagicDNS 域名（如 `alice-mac.tail1234.ts.net`），自动补全 `ws://` 与默认端口 `:27422`，同时自动叠加客户端 AES-256-GCM + WireGuard 双重加密。
+
+操作步骤：
 1. **A 电脑（房主）**：
-   - 打开 **双人同桌联机** → 选择 **局域网房主**（默认端口 `27422`，可设可选房间口令 PIN）；
-   - 应用内置的纯 Rust WebSocket 服务器会自动启动并识别局域网地址（如 `ws://192.168.1.25:27422`），点 **复制地址** 发给队友，点 **保存并连接**。
+   - 打开 **双人同桌联机** → 选择 **局域网房主**（内置零依赖纯 Rust WebSocket 服务器，默认端口 `27422`，可设可选房间口令 PIN）；
+   - 复制自动识别出的 **局域网地址** 或 **Tailscale 专属地址** 发给队友，点 **保存并连接**。
 2. **B 电脑（加入）**：
-   - 打开 **双人同桌联机** → 选择 **局域网加入** → 粘贴 A 的地址（及口令）→ 点 **保存并连接** 即可直连。
+   - 打开 **双人同桌联机** → 选择 **局域网加入**；
+   - 如果双方在同一个 Tailscale 网络内，直接点击「🟣 Tailscale 在线设备」里 A 的电脑即可一键直连；或粘贴地址/输入 `100.x.x.x` / `xxx.ts.net` 点 **保存并连接**。
 
 ---
 

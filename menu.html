@@ -390,19 +390,29 @@
                 <span class="cowork-host-addr" id="cowork-host-addr">ws://127.0.0.1:27422</span>
                 <button class="cowork-mini-btn" data-action="cowork-copy-host" id="btn-copy-host" type="button" data-i18n="cowork.btn_copy_addr">复制地址</button>
               </div>
+              <div class="cowork-host-box cowork-ts-box hidden" id="cowork-ts-host-box">
+                <span class="cowork-ts-badge" data-i18n="cowork.ts_detected_badge">Tailscale</span>
+                <span class="cowork-host-addr cowork-ts-addr" id="cowork-ts-host-addr"></span>
+                <button class="cowork-mini-btn" data-action="cowork-copy-ts-host" id="btn-copy-ts-host" type="button" data-i18n="cowork.btn_copy_ts">复制 TS</button>
+              </div>
               <div class="live-guide-hint" data-i18n="cowork.lan_host_hint">同一 Wi-Fi 或 Tailscale 队友填上方地址即可直连</div>
             </div>
 
             <!-- LAN Join Fields -->
             <div class="cowork-mode-panel hidden" id="cowork-panel-lan-join">
               <div class="cowork-field-col">
-                <label class="cowork-field-label" for="cowork-lan-host-url" data-i18n="cowork.lan_host_url_label">房主地址 (ws://IP:端口)</label>
+                <label class="cowork-field-label" for="cowork-lan-host-url" data-i18n="cowork.lan_host_url_label">房主地址 (局域网或 Tailscale IP/域名)</label>
                 <input
                   type="text"
                   id="cowork-lan-host-url"
                   class="cowork-input"
-                  placeholder="ws://192.168.1.25:27422"
+                  data-i18n-placeholder="cowork.lan_host_url_placeholder"
+                  placeholder="100.x.x.x / xxx.ts.net / ws://IP:27422"
                 />
+              </div>
+              <div class="cowork-ts-peers hidden" id="cowork-ts-peers-wrap">
+                <span class="cowork-field-label" data-i18n="cowork.ts_peers_label">🟣 Tailscale 在线设备（点击直连）</span>
+                <div class="cowork-ts-peers-list" id="cowork-ts-peers-list"></div>
               </div>
               <div class="cowork-field-col">
                 <label class="cowork-field-label" for="cowork-lan-join-pin" data-i18n="cowork.lan_pin_label">房间口令（可选）</label>

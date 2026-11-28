@@ -17,6 +17,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-22c55e?style=flat-square" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Based%20on-qianyiai%2FKuroCat%20v5.1.3-38bdf8?style=flat-square" alt="Based on KuroCat" />
     <img src="https://img.shields.io/badge/E2EE-AES--256--GCM-a855f7?style=flat-square" alt="E2EE AES-256-GCM" />
+    <img src="https://img.shields.io/badge/Tailscale-Native%20Support-6366f1?style=flat-square" alt="Tailscale Native Support" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-818cf8?style=flat-square" alt="Cross Platform" />
   </p>
 </div>
@@ -26,15 +27,23 @@
 
 ---
 
-## 🎬 Live Demo
+## 🎬 Live Demo (2D Classic · Auto Solo↔Duo + E2EE)
 
 <div align="center">
-  <img src="docs/cowork-demo.webp" alt="KuroCat Duo Live Co-Working Recording" width="564" />
+  <img src="docs/cowork-demo-2d.webp" alt="KuroCat Duo 2D Live Co-Working Recording" width="564" />
   <br />
   <sub>
-    Transparent click-through overlay over a code editor: waiting → partner joins → typing together on one shared keyboard → synchronized Pomodoro with headsets → cross-screen head petting → password privacy eye-cover sync
+    Transparent click-through overlay over a code editor: pure solo 2D Black Cat (420×440, zero waiting clutter) → partner joins via E2EE & auto-expands to one shared keyboard → typing together → synchronized Pomodoro with headsets → cross-screen head petting → password privacy eye-cover sync → partner leaves & auto-shrinks back to solo
   </sub>
 </div>
+
+<details>
+  <summary>✨ Watch 3D Volumetric Mode Demo</summary>
+  <br />
+  <div align="center">
+    <img src="docs/cowork-demo.webp" alt="KuroCat Duo 3D Live Co-Working Recording" width="564" />
+  </div>
+</details>
 
 ---
 
@@ -70,10 +79,15 @@ RELAY_DOMAIN=cat.example.com docker compose --profile tls up -d
 
 Then right-click your pet → **Co-Work** → enable **Dual-Pet Co-Work** → pick **Room Code** → enter your server URL (`wss://cat.example.com` or `ws://<IP>:27423`) and share the generated room code (`CAT-XXXX-XXXX`) with your partner.
 
-### 2. LAN / Tailscale Direct Mode (No External Server)
+### 2. Native Tailscale & LAN Direct Mode (No External Server)
 
-- **Host**: Right-click → **Co-Work** → **LAN Host** (built-in zero-dependency Rust RFC 6455 WebSocket server on port `27422`) → click **Copy URL** and share with your partner.
-- **Join**: Right-click → **Co-Work** → **LAN Join** → paste the host URL and click **Save & Connect**.
+Built-in **Tailscale** integration across Windows, macOS, and Linux (100% local detection, zero telemetry):
+- **Auto-detects Tailscale IP (`100.64.0.0/10`) & MagicDNS (`*.ts.net`)** and displays a one-click **Copy TS** bar inside **LAN Host**.
+- **One-Click Online Tailnet Peer Picker** inside **LAN Join** — click any online device in your Tailnet to fill & connect instantly.
+- **Smart shorthand URLs**: enter a bare Tailscale IP (`100.x.x.x`) or MagicDNS hostname (`host.ts.net`) and KuroCat Duo automatically expands it to `ws://<host>:27422` (protected by both WireGuard + client AES-256-GCM E2EE).
+
+- **Host**: Right-click → **Co-Work** → **LAN Host** (built-in zero-dependency Rust RFC 6455 WebSocket server on port `27422`) → click **Copy TS** (or **Copy URL**) and share with your partner.
+- **Join**: Right-click → **Co-Work** → **LAN Join** → click your partner's device in the **Tailscale Online Devices** list (or paste the host URL / bare IP) and connect.
 
 ### 3. Build Desktop App (Windows / macOS / Linux)
 
