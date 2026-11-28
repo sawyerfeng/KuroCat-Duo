@@ -1,0 +1,41 @@
+services:
+  # Multi-room zero-knowledge E2EE relay (works directly on bare IP: ws://<IP>:27423
+  # with client-side AES-256-GCM end-to-end encryption + hashed room IDs)
+  kurocat-relay:
+    build: .
+    container_name: kurocat-cowork-relay
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "27423"
+      MAX_ROOMS: "${MAX_ROOMS:-500}"
+      MAX_CONNECTIONS: "${MAX_CONNECTIONS:-1000}"
+      MAX_MSG_PER_SEC: "${MAX_MSG_PER_SEC:-90}"
+    ports:
+      - "${RELAY_PORT:-27423}:27423"
+
+  # Optional automatic HTTPS/WSS reverse proxy via Caddy (enable with:
+  # RELAY_DOMAIN=cat.example.com docker compose --profile tls up -d)
+  caddy:
+    image: caddy:2-alpine
+    container_name: kurocat-cowork-caddy
+    profiles: ["tls"]
+    restart: unless-stopped
+    depends_on:
+      - kurocat-relay
+    environment:
+      RELAY_DOMAIN: "${RELAY_DOMAIN:-localhost}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -116,6 +116,74 @@ pub fn normalize_language(raw: &str) -> String {
     crate::i18n::normalize_language_setting(raw)
 }
 
+pub fn default_cowork_mode() -> String {
+    "relay".to_string()
+}
+
+pub fn normalize_cowork_mode(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "lan_host" | "lan-host" | "host" => "lan_host".to_string(),
+        "lan_join" | "lan-join" | "join" => "lan_join".to_string(),
+        _ => "relay".to_string(),
+    }
+}
+
+pub fn default_cowork_relay_url() -> String {
+    "ws://127.0.0.1:27423".to_string()
+}
+
+pub fn normalize_cowork_url(raw: &str, fallback: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return fallback.to_string();
+    }
+    trimmed.chars().take(200).collect()
+}
+
+pub fn default_cowork_lan_port() -> u16 {
+    27422
+}
+
+pub fn normalize_cowork_lan_port(port: u16) -> u16 {
+    if port < 1024 {
+        default_cowork_lan_port()
+    } else {
+        port
+    }
+}
+
+pub fn normalize_cowork_room_code(raw: &str) -> String {
+    raw.trim()
+        .to_ascii_uppercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(24)
+        .collect()
+}
+
+pub fn normalize_cowork_nickname(raw: &str) -> String {
+    raw.trim().chars().take(24).collect()
+}
+
+pub fn default_cowork_privacy_mask() -> bool {
+    true
+}
+
+pub fn default_cowork_sync_ai() -> bool {
+    true
+}
+
+pub fn default_cowork_layout() -> String {
+    "shared".to_string()
+}
+
+pub fn normalize_cowork_layout(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "dual" => "dual".to_string(),
+        _ => "shared".to_string(),
+    }
+}
+
 pub fn default_keyboard_layout() -> String {
     if cfg!(feature = "layout-108") {
         "108".to_string()
@@ -245,6 +313,26 @@ pub struct AppSettings {
     pub fps_cap: u16,
     #[serde(default = "default_language")]
     pub language: String,
+    #[serde(default)]
+    pub cowork_enabled: bool,
+    #[serde(default = "default_cowork_mode")]
+    pub cowork_mode: String,
+    #[serde(default = "default_cowork_relay_url")]
+    pub cowork_relay_url: String,
+    #[serde(default)]
+    pub cowork_room_code: String,
+    #[serde(default = "default_cowork_lan_port")]
+    pub cowork_lan_port: u16,
+    #[serde(default)]
+    pub cowork_lan_host_url: String,
+    #[serde(default)]
+    pub cowork_nickname: String,
+    #[serde(default = "default_cowork_privacy_mask")]
+    pub cowork_privacy_mask: bool,
+    #[serde(default = "default_cowork_sync_ai")]
+    pub cowork_sync_ai: bool,
+    #[serde(default = "default_cowork_layout")]
+    pub cowork_layout: String,
 }
 
 impl Default for AppSettings {
@@ -283,6 +371,16 @@ impl Default for AppSettings {
             headphone_mode: default_headphone_mode(),
             fps_cap: default_fps_cap(),
             language: default_language(),
+            cowork_enabled: false,
+            cowork_mode: default_cowork_mode(),
+            cowork_relay_url: default_cowork_relay_url(),
+            cowork_room_code: String::new(),
+            cowork_lan_port: default_cowork_lan_port(),
+            cowork_lan_host_url: String::new(),
+            cowork_nickname: String::new(),
+            cowork_privacy_mask: default_cowork_privacy_mask(),
+            cowork_sync_ai: default_cowork_sync_ai(),
+            cowork_layout: default_cowork_layout(),
         }
     }
 }
@@ -331,6 +429,14 @@ pub fn load_settings() -> AppSettings {
             parsed.headphone_mode = normalize_headphone_mode(&parsed.headphone_mode);
             parsed.fps_cap = normalize_fps_cap(parsed.fps_cap);
             parsed.language = normalize_language(&parsed.language);
+            parsed.cowork_mode = normalize_cowork_mode(&parsed.cowork_mode);
+            parsed.cowork_relay_url =
+                normalize_cowork_url(&parsed.cowork_relay_url, &default_cowork_relay_url());
+            parsed.cowork_room_code = normalize_cowork_room_code(&parsed.cowork_room_code);
+            parsed.cowork_lan_port = normalize_cowork_lan_port(parsed.cowork_lan_port);
+            parsed.cowork_lan_host_url = normalize_cowork_url(&parsed.cowork_lan_host_url, "");
+            parsed.cowork_nickname = normalize_cowork_nickname(&parsed.cowork_nickname);
+            parsed.cowork_layout = normalize_cowork_layout(&parsed.cowork_layout);
             return parsed;
         }
     }
@@ -705,5 +811,47 @@ mod tests {
         let round_tripped: AppSettings =
             serde_json::from_value(serialized).expect("round-trip should parse");
         assert!((round_tripped.opacity - 0.55).abs() < 1e-6);
+    }
+
+    #[test]
+    fn cowork_defaults_normalize_and_round_trip() {
+        let legacy = r#"{
+            "x": null,
+            "y": null,
+            "scale": 1.0,
+            "alwaysOnTop": true,
+            "clickThroughLocked": false,
+            "showKeyBubbles": true,
+            "soundEnabled": true,
+            "autostart": false
+        }"#;
+        let parsed: AppSettings = serde_json::from_str(legacy).expect("legacy json should parse");
+        assert!(!parsed.cowork_enabled);
+        assert_eq!(parsed.cowork_mode, "relay");
+        assert_eq!(parsed.cowork_lan_port, 27422);
+        assert!(parsed.cowork_privacy_mask);
+        assert!(parsed.cowork_sync_ai);
+
+        assert_eq!(normalize_cowork_mode("LAN_HOST"), "lan_host");
+        assert_eq!(normalize_cowork_mode("lan-join"), "lan_join");
+        assert_eq!(normalize_cowork_mode("weird"), "relay");
+        assert_eq!(normalize_cowork_room_code(" cat-48a! "), "CAT-48A");
+        assert_eq!(normalize_cowork_lan_port(80), 27422);
+        assert_eq!(normalize_cowork_lan_port(27999), 27999);
+
+        let mut s = AppSettings::default();
+        s.cowork_enabled = true;
+        s.cowork_mode = normalize_cowork_mode("lan_host");
+        s.cowork_room_code = normalize_cowork_room_code("cat-1234");
+        s.cowork_lan_port = 27429;
+        s.cowork_nickname = normalize_cowork_nickname("  Kuro  ");
+        let serialized = serde_json::to_value(&s).expect("settings should serialize");
+        let round_tripped: AppSettings =
+            serde_json::from_value(serialized).expect("round-trip should parse");
+        assert!(round_tripped.cowork_enabled);
+        assert_eq!(round_tripped.cowork_mode, "lan_host");
+        assert_eq!(round_tripped.cowork_room_code, "CAT-1234");
+        assert_eq!(round_tripped.cowork_lan_port, 27429);
+        assert_eq!(round_tripped.cowork_nickname, "Kuro");
     }
 }

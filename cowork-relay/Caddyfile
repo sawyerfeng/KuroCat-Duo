@@ -1,0 +1,8 @@
+# Automatic HTTPS / WSS terminator for KuroCat Co-Work Relay
+# Zero access logs: never logs client IPs, paths, or WebSocket upgrade metadata.
+{$RELAY_DOMAIN} {
+	log {
+		output discard
+	}
+	reverse_proxy kurocat-relay:27423
+}

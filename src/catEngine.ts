@@ -266,6 +266,9 @@ export class KuroCatEngine {
   private renderScale = 1.0;
   private chromaKeyBg: string | null = null;
   private embedded = false;
+  private containerSized = false;
+  private coworkSharedPose: 'solo' | 'left' | 'right' = 'solo';
+  private hideDeskForShared = false;
   private dafeiyu = new DaFeiYuRenderer();
   private catTail = {
     heldVks: new Set<number>(),
@@ -420,7 +423,7 @@ export class KuroCatEngine {
         uniformScale,
       };
     }
-    const cssW = Math.max(1, window.innerWidth);
+    const cssW = Math.max(1, this.containerSized ? (this.canvas.clientWidth || 420) : window.innerWidth);
     const dpr = cw / cssW;
     const fitScale = Math.min(cw / this.logicalW, ch / this.logicalH);
     const uniformScale = Math.min(fitScale, this.renderScale * dpr);
@@ -896,34 +899,69 @@ export class KuroCatEngine {
 
   private syncLayoutPositions(): void {
     const isBigFish = this.catBreed === 'dafeiyu';
+    const shared = this.coworkSharedPose !== 'solo';
     if (this.keyboardLayout === '108') {
-      this.logicalW = 540;
+      this.logicalW = shared ? 724 : 540;
       this.logicalH = 456;
-      this.catCenterX = 278;
-      this.catTopY = 66;
-      this.catBaseY = 292;
-      this.kbCenterX = 290;
+      this.catCenterX = shared
+        ? this.coworkSharedPose === 'left'
+          ? 262
+          : 472
+        : 278;
+      this.catTopY = shared ? 58 : 66;
+      this.catBaseY = shared ? 280 : 292;
+      this.kbCenterX = shared ? 368 : 290;
       this.kbCenterY = 356;
       this.kbWidth = 398;
       this.kbHeight = 96;
       this.kbTiltRad = (2.4 * Math.PI) / 180;
-      this.mouseBaseX = isBigFish ? 54 : 46;
+      this.mouseBaseX = shared ? 124 : isBigFish ? 54 : 46;
       this.mouseBaseY = isBigFish ? 332 : 342;
     } else {
-      this.logicalW = 420;
+      this.logicalW = shared ? 564 : 420;
       this.logicalH = 440;
-      this.catCenterX = 196;
-      this.catTopY = 82;
-      this.catBaseY = 308;
-      this.kbCenterX = isBigFish ? 234 : 214;
+      this.catCenterX = shared
+        ? this.coworkSharedPose === 'left'
+          ? 182
+          : 386
+        : 196;
+      this.catTopY = shared ? 72 : 82;
+      this.catBaseY = shared ? 294 : 308;
+      this.kbCenterX = shared ? 286 : isBigFish ? 234 : 214;
       this.kbCenterY = 353;
       this.kbWidth = 266;
       this.kbHeight = 74;
       this.kbTiltRad = (3.4 * Math.PI) / 180;
-      this.mouseBaseX = isBigFish ? 72 : 54;
+      this.mouseBaseX = shared ? 116 : isBigFish ? 72 : 54;
       this.mouseBaseY = isBigFish ? 322 : 334;
     }
     this.peekTransform = this.computePeekTransform2D();
+  }
+
+  public setCoWorkSharedPose(pose: 'solo' | 'left' | 'right'): void {
+    if (this.coworkSharedPose === pose) return;
+    this.coworkSharedPose = pose;
+    this.hideDeskForShared = pose === 'right';
+    this.syncLayoutPositions();
+    this.kbCacheKey = '';
+    this.resize();
+    this.wakeAction();
+  }
+
+  /** Animates a shared 2D keycap press/release without moving this cat's paws. */
+  public pressSharedKeyOnly(vk: number, down: boolean): void {
+    if (this.privacyMode) return;
+    const spec = resolveKeyByVk(vk, this.keyboardLayout);
+    if (!spec) return;
+    const anim = this.keyAnims.get(spec.id);
+    if (!anim) return;
+    const now = performance.now();
+    anim.pressed = down;
+    if (down) {
+      anim.lastHitAt = now;
+      this.kbBounce = Math.min(1, this.kbBounce + 0.16);
+    }
+    this.wakeAction(now);
   }
 
   public setCatAppearance(breedId: string, skin?: CatSkinConfig | null): void {
@@ -1241,9 +1279,10 @@ export class KuroCatEngine {
     this.fpsCap = cap === 30 ? 30 : cap === 60 ? 60 : 0;
   }
 
-  constructor(canvas: HTMLCanvasElement, options?: { embedded?: boolean }) {
+  constructor(canvas: HTMLCanvasElement, options?: { embedded?: boolean; containerSized?: boolean }) {
     this.canvas = canvas;
     this.embedded = Boolean(options?.embedded);
+    this.containerSized = Boolean(options?.containerSized);
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Could not initialize 2D canvas context');
     this.ctx = ctx;
@@ -1293,10 +1332,19 @@ export class KuroCatEngine {
     window.addEventListener('resize', () => this.resize());
   }
 
+  public setContainerSized(enabled: boolean): void {
+    const next = Boolean(enabled);
+    if (this.containerSized !== next) {
+      this.containerSized = next;
+      this.resize();
+    }
+  }
+
   public resize(): void {
     const dpr = Math.min(2, Math.max(window.devicePixelRatio || 1, 1));
-    const cssW = Math.max(1, this.embedded ? (this.canvas.clientWidth || 420) : window.innerWidth);
-    const cssH = Math.max(1, this.embedded ? (this.canvas.clientHeight || 440) : window.innerHeight);
+    const useElem = this.embedded || this.containerSized;
+    const cssW = Math.max(1, useElem ? (this.canvas.clientWidth || 420) : window.innerWidth);
+    const cssH = Math.max(1, useElem ? (this.canvas.clientHeight || 440) : window.innerHeight);
     const nextW = Math.round(cssW * dpr);
     const nextH = Math.round(cssH * dpr);
     if (this.canvas.width !== nextW || this.canvas.height !== nextH) {
@@ -3518,7 +3566,7 @@ export class KuroCatEngine {
       ctx.restore();
 
       // Layer 2: Mini mouse & mechanical keyboard (slide & fade cleanly away in Edge Peek Mode)
-      if (peekP < 0.78) {
+      if (!this.hideDeskForShared && peekP < 0.78) {
         ctx.save();
         if (peekP > 0.01) {
           ctx.globalAlpha = Math.max(0, 1 - peekP * 1.35);
@@ -3569,7 +3617,7 @@ export class KuroCatEngine {
 
     // Layer 1: Mini mouse & mechanical keyboard (slide & fade cleanly away in Edge Peek Mode!)
     const peekP = Math.max(0, Math.min(1, this.peekAmount));
-    if (peekP < 0.78) {
+    if (!this.hideDeskForShared && peekP < 0.78) {
       ctx.save();
       if (peekP > 0.01) {
         ctx.globalAlpha = Math.max(0, 1 - peekP * 1.35);

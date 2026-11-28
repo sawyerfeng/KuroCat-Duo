@@ -61,23 +61,32 @@
         </div>
       </div>
 
-      <!-- 3-Tab Segmented Bar -->
-      <div class="menu-tabs menu-tabs-3" role="tablist" aria-label="Settings">
+      <!-- 4-Tab Segmented Bar -->
+      <div class="menu-tabs menu-tabs-4" role="tablist" aria-label="Settings">
         <button class="menu-tab-btn active" data-tab="appearance" type="button" role="tab" aria-selected="true">
-          <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 3l1.9 4.6L19 9.5l-4.2 3.1L16 17.8 12 15l-4 2.8 1.2-5.2L5 9.5l5.1-1.9L12 3z"></path>
           </svg>
           <span data-i18n="menu.tab_looks">外观</span>
         </button>
         <button class="menu-tab-btn" data-tab="interact" type="button" role="tab" aria-selected="false">
-          <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="2" y="6" width="20" height="12" rx="2.5"></rect>
             <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"></path>
           </svg>
           <span data-i18n="menu.tab_interact">互动</span>
         </button>
+        <button class="menu-tab-btn" data-tab="cowork" type="button" role="tab" aria-selected="false" id="tab-btn-cowork">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="3.5"></circle>
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+            <path d="M16 3.13a3.5 3.5 0 0 1 0 6.75"></path>
+          </svg>
+          <span data-i18n="menu.tab_cowork">联机</span>
+        </button>
         <button class="menu-tab-btn" data-tab="system" type="button" role="tab" aria-selected="false">
-          <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="4" y1="7" x2="20" y2="7"></line>
             <circle cx="9" cy="7" r="2"></circle>
             <line x1="4" y1="17" x2="20" y2="17"></line>
@@ -295,7 +304,169 @@
           </section>
         </div>
 
-        <!-- Tab 3: System, AI/MCP & OBS -->
+        <!-- Tab 3: Co-Work Dual-Pet Online Mode -->
+        <div class="tab-panel hidden" data-tab-panel="cowork">
+          <!-- Card 1: Master Toggle + Live Status + Nickname -->
+          <section class="menu-card">
+            <button class="toggle-row card-toggle-head" data-action="toggle-cowork" type="button" role="switch" aria-checked="false" id="sw-cowork">
+              <span class="toggle-label-wrap">
+                <span class="cowork-status-dot" id="cowork-status-dot" aria-hidden="true"></span>
+                <span class="toggle-label" data-i18n="cowork.toggle_title">双人同桌联机</span>
+                <span class="port-pill" id="cowork-status-badge">未开启</span>
+              </span>
+              <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+            </button>
+            <div class="cowork-field-row">
+              <label class="cowork-field-label" for="cowork-nickname-input" data-i18n="cowork.nickname_label">我的昵称</label>
+              <input
+                type="text"
+                id="cowork-nickname-input"
+                class="cowork-input"
+                maxlength="24"
+                data-i18n-placeholder="cowork.nickname_placeholder"
+                placeholder="例如：小黑"
+              />
+            </div>
+            <div class="setting-row">
+              <span class="setting-label" data-i18n="cowork.layout_label">桌面布局</span>
+              <div class="seg-control seg-2">
+                <button class="seg-btn active" data-coworklayout="shared" data-i18n="cowork.layout_shared" type="button">共享单键盘</button>
+                <button class="seg-btn" data-coworklayout="dual" data-i18n="cowork.layout_dual" type="button">独立双键盘</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Card 2: Connection Mode (Public Relay Room Code vs LAN / Tailscale Direct) -->
+          <section class="menu-card">
+            <div class="card-head">
+              <span class="card-title" data-i18n="cowork.mode_section">连接方式</span>
+            </div>
+            <div class="seg-control seg-3 cowork-mode-seg">
+              <button class="seg-btn active" data-coworkmode="relay" data-i18n="cowork.mode_relay" type="button">公网房间码</button>
+              <button class="seg-btn" data-coworkmode="lan_host" data-i18n="cowork.mode_lan_host" type="button">局域网房主</button>
+              <button class="seg-btn" data-coworkmode="lan_join" data-i18n="cowork.mode_lan_join" type="button">局域网加入</button>
+            </div>
+
+            <!-- Relay Mode Fields -->
+            <div class="cowork-mode-panel" id="cowork-panel-relay">
+              <div class="cowork-field-col">
+                <label class="cowork-field-label" for="cowork-relay-url" data-i18n="cowork.relay_url_label">中继服务器地址 (ws:// 或 wss://)</label>
+                <input
+                  type="text"
+                  id="cowork-relay-url"
+                  class="cowork-input"
+                  placeholder="wss://your-relay.workers.dev"
+                />
+              </div>
+              <div class="cowork-field-col">
+                <label class="cowork-field-label" for="cowork-room-code" data-i18n="cowork.room_code_label">房间口令（双方填相同口令）</label>
+                <div class="cowork-inline-group">
+                  <input
+                    type="text"
+                    id="cowork-room-code"
+                    class="cowork-input cowork-code-input"
+                    maxlength="24"
+                    placeholder="CAT-4829"
+                  />
+                  <button class="cowork-mini-btn" data-action="cowork-gen-room" type="button" data-i18n="cowork.btn_random">随机</button>
+                  <button class="cowork-mini-btn" data-action="cowork-copy-room" id="btn-copy-room" type="button" data-i18n="cowork.btn_copy">复制</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- LAN Host Fields -->
+            <div class="cowork-mode-panel hidden" id="cowork-panel-lan-host">
+              <div class="cowork-inline-row">
+                <div class="cowork-field-col cowork-flex-1">
+                  <label class="cowork-field-label" for="cowork-lan-port" data-i18n="cowork.lan_port_label">本地端口</label>
+                  <input type="number" id="cowork-lan-port" class="cowork-input" min="1024" max="65535" value="27422" />
+                </div>
+                <div class="cowork-field-col cowork-flex-1">
+                  <label class="cowork-field-label" for="cowork-lan-pin" data-i18n="cowork.lan_pin_label">房间口令（可选）</label>
+                  <input type="text" id="cowork-lan-pin" class="cowork-input cowork-code-input" maxlength="24" placeholder="LAN" />
+                </div>
+              </div>
+              <div class="cowork-host-box">
+                <span class="cowork-host-addr" id="cowork-host-addr">ws://127.0.0.1:27422</span>
+                <button class="cowork-mini-btn" data-action="cowork-copy-host" id="btn-copy-host" type="button" data-i18n="cowork.btn_copy_addr">复制地址</button>
+              </div>
+              <div class="live-guide-hint" data-i18n="cowork.lan_host_hint">同一 Wi-Fi 或 Tailscale 队友填上方地址即可直连</div>
+            </div>
+
+            <!-- LAN Join Fields -->
+            <div class="cowork-mode-panel hidden" id="cowork-panel-lan-join">
+              <div class="cowork-field-col">
+                <label class="cowork-field-label" for="cowork-lan-host-url" data-i18n="cowork.lan_host_url_label">房主地址 (ws://IP:端口)</label>
+                <input
+                  type="text"
+                  id="cowork-lan-host-url"
+                  class="cowork-input"
+                  placeholder="ws://192.168.1.25:27422"
+                />
+              </div>
+              <div class="cowork-field-col">
+                <label class="cowork-field-label" for="cowork-lan-join-pin" data-i18n="cowork.lan_pin_label">房间口令（可选）</label>
+                <input type="text" id="cowork-lan-join-pin" class="cowork-input cowork-code-input" maxlength="24" placeholder="LAN" />
+              </div>
+            </div>
+
+            <button class="sub-action-btn cowork-connect-btn" data-action="cowork-save-connect" id="btn-cowork-connect" type="button">
+              <span data-i18n="cowork.btn_connect">保存并连接 / 重连</span>
+            </button>
+          </section>
+
+          <!-- Card 3: Co-Working Interactions, Status Bubbles & Shared Pomodoro -->
+          <section class="menu-card" id="cowork-interact-card">
+            <div class="card-head">
+              <span class="card-title" data-i18n="cowork.interact_section">一起工作 &amp; 互动</span>
+            </div>
+
+            <div class="cowork-quick-grid">
+              <button class="sub-action-btn" data-cowork-bubble="☕ 倒杯水马上回来" type="button" data-i18n="cowork.bubble_water">☕ 倒杯水</button>
+              <button class="sub-action-btn" data-cowork-bubble="🎧 进入深度专注" type="button" data-i18n="cowork.bubble_focus">🎧 专注中</button>
+              <button class="sub-action-btn" data-cowork-bubble="📞 正在开会中" type="button" data-i18n="cowork.bubble_meeting">📞 开会中</button>
+              <button class="sub-action-btn" data-cowork-bubble="🆘 救命来看个 Bug" type="button" data-i18n="cowork.bubble_bug">🆘 看个 Bug</button>
+            </div>
+
+            <div class="cowork-inline-group">
+              <input
+                type="text"
+                id="cowork-custom-bubble"
+                class="cowork-input"
+                maxlength="60"
+                data-i18n-placeholder="cowork.custom_bubble_placeholder"
+                placeholder="给队友发一句状态气泡…"
+              />
+              <button class="cowork-mini-btn accent" data-action="cowork-send-bubble" type="button" data-i18n="cowork.btn_send">发送</button>
+            </div>
+
+            <div class="card-divider"></div>
+
+            <div class="cowork-quick-grid">
+              <button class="sub-action-btn" data-action="cowork-pet-peer" type="button" data-i18n="cowork.btn_pet_peer">🐾 摸摸 TA 的猫</button>
+              <button class="sub-action-btn" data-action="cowork-wake-peer" type="button" data-i18n="cowork.btn_wake_peer">⚡ 戳醒 TA</button>
+            </div>
+
+            <div class="cowork-pomo-row">
+              <button class="sub-action-btn" data-action="cowork-pomo-focus" type="button" data-i18n="cowork.btn_pomo_25">🍅 25m 专注</button>
+              <button class="sub-action-btn" data-action="cowork-pomo-break" type="button" data-i18n="cowork.btn_pomo_5">☕ 5m 休息</button>
+              <button class="sub-action-btn" data-action="cowork-pomo-stop" type="button" data-i18n="cowork.btn_pomo_stop">停止</button>
+            </div>
+
+            <div class="card-divider"></div>
+
+            <button class="toggle-row" data-action="toggle-cowork-privacy" type="button" role="switch" aria-checked="true" id="sw-cowork-privacy">
+              <span class="toggle-label" data-i18n="cowork.privacy_mask">按键内容脱敏（防泄密）</span>
+              <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+            </button>
+            <button class="toggle-row" data-action="toggle-cowork-ai" type="button" role="switch" aria-checked="true" id="sw-cowork-ai">
+              <span class="toggle-label" data-i18n="cowork.sync_ai">同步 AI 编程气泡给队友</span>
+              <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+            </button>
+          </section>
+        </div>
+
+        <!-- Tab 4: System, AI/MCP & OBS -->
         <div class="tab-panel hidden" data-tab-panel="system">
           <!-- Card 1: General Settings -->
           <section class="menu-card">

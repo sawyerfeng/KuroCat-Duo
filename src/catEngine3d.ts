@@ -603,6 +603,8 @@ export class KuroCatEngine3D {
 
   private readonly catRoot = new THREE.Group();
   private readonly homePos = new THREE.Vector3(0.02, 0, -0.02);
+  private coworkSharedPose: 'solo' | 'left' | 'right' = 'solo';
+  private deskHiddenForShared = false;
   private readonly capGeoStart = createCapGeometry(0);
   private readonly capGeoEnd = createCapGeometry(1);
   private bodyGeo: THREE.LatheGeometry;
@@ -2479,9 +2481,80 @@ export class KuroCatEngine3D {
   public setKeyboardConfig(layout: KeyboardLayoutId, orient: KeyboardOrientation): void {
     this.desk.rebuildBoard(layout, orient);
     this.syncDeskFloorShadows();
+    this.applySharedDeskVisibility();
     this.paws.L.keyId = null;
     this.paws.R.keyId = null;
     this.tailTap.keyId = null;
+    this.lastCamKey = '';
+  }
+
+  public setCoWorkSharedPose(pose: 'solo' | 'left' | 'right'): void {
+    if (this.coworkSharedPose === pose) return;
+    this.coworkSharedPose = pose;
+    if (pose === 'left') {
+      this.homePos.set(-0.84, 0, -0.24);
+      this.catRoot.scale.setScalar(0.81);
+      this.deskHiddenForShared = false;
+    } else if (pose === 'right') {
+      this.homePos.set(0.86, 0, -0.24);
+      this.catRoot.scale.setScalar(0.81);
+      this.deskHiddenForShared = true;
+    } else {
+      this.homePos.set(0.02, 0, -0.02);
+      this.catRoot.scale.setScalar(0.90);
+      this.deskHiddenForShared = false;
+    }
+    this.catRoot.position.copy(this.homePos);
+    this.applySharedDeskVisibility();
+    this.lastCamKey = '';
+    this.wakeRendering();
+  }
+
+  /** Animates a keycap press/release on the shared desk without moving this cat's paws. */
+  public pressSharedKeyOnly(vk: number, down: boolean): void {
+    if (this.privacyMode) return;
+    const k = this.desk.resolveKey(vk);
+    if (!k) return;
+    this.desk.setKeyDown(k.spec.id, down);
+    if (down) {
+      this.sDeskHop.kick(-0.22);
+    }
+    this.wakeRendering();
+  }
+
+  private applySharedDeskVisibility(): void {
+    const occluderOnly = this.deskHiddenForShared;
+    this.desk.deskGroup.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const isFloorShadow =
+        obj.geometry instanceof THREE.PlaneGeometry &&
+        obj.renderOrder === 0 &&
+        Math.abs(obj.rotation.x + Math.PI / 2) <= 0.01 &&
+        obj.position.y <= 0.01;
+      if (isFloorShadow) {
+        if (occluderOnly) {
+          obj.visible = false;
+        }
+        return;
+      }
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!m) continue;
+        if (occluderOnly) {
+          if (m.transparent && !m.depthWrite) {
+            obj.visible = false;
+          } else {
+            m.colorWrite = false;
+          }
+        } else {
+          obj.visible = true;
+          m.colorWrite = true;
+        }
+      }
+    });
+    if (!occluderOnly) {
+      this.syncDeskFloorShadows();
+    }
   }
 
   public setChromaKeyBg(hex: string | null): void {
@@ -3361,11 +3434,12 @@ export class KuroCatEngine3D {
     const el = (this.sOrbitEl.step(this.orbitElevTarget, dt) * Math.PI) / 180;
     const effAz = az * (1 - clamp(this.peekAmt, 0, 1));
     const is108 = this.desk.getLayoutId() === '108';
-    const camKey = `${effAz.toFixed(4)}|${el.toFixed(4)}|${is108 ? 1 : 0}|${this.camera.aspect.toFixed(4)}|${this.renderScale.toFixed(3)}`;
+    const isShared = this.coworkSharedPose !== 'solo';
+    const camKey = `${effAz.toFixed(4)}|${el.toFixed(4)}|${is108 ? 1 : 0}|${isShared ? 1 : 0}|${this.camera.aspect.toFixed(4)}|${this.renderScale.toFixed(3)}`;
     if (camKey !== this.lastCamKey) {
       this.lastCamKey = camKey;
-      const baseDist = is108 ? 9.7 : 8.1;
-      const reqHalfW = is108 ? 1.98 : 1.56;
+      const baseDist = isShared ? (is108 ? 9.95 : 8.55) : is108 ? 9.7 : 8.1;
+      const reqHalfW = isShared ? (is108 ? 2.28 : 2.02) : is108 ? 1.98 : 1.56;
       const tanHalfFov = Math.tan((this.camera.fov * Math.PI) / 360);
       const aspectFitDist = reqHalfW / (tanHalfFov * Math.max(0.55, this.camera.aspect));
       const dist = Math.max(baseDist, aspectFitDist) / Math.max(0.25, this.renderScale);
@@ -3673,7 +3747,7 @@ export class KuroCatEngine3D {
     this.desk.update(dt, this.leftMouseDown, this.rightMouseDown, deskHopY, this.privacyClose);
     this.desk.deskGroup.position.y = -peek * 1.65;
     this.desk.deskGroup.visible = peek < 0.85;
-    this.catShadow.visible = this.chromaKeyBg === null && peek < 0.35;
+    this.catShadow.visible = this.chromaKeyBg === null && peek < 0.35 && !this.deskHiddenForShared;
 
     // 4) Spine lean, hunch, squash & breathing on continuous one-piece body (+ scruff lift & pendulum!)
     const mousing = this.isMousing();

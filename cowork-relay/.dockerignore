@@ -1,0 +1,8 @@
+node_modules
+.git
+*.log
+README.md
+cloudflare-worker.js
+wrangler.toml
+Caddyfile
+docker-compose.yml

@@ -1,0 +1,718 @@
+import {
+  DEFAULT_TAIL_KEY_IDS,
+  KuroCatEngine,
+  type CatHitZone,
+  type KeyboardOrientation,
+  type TailKeyMode,
+} from './catEngine';
+import { DEFAULT_BUILTIN_CATS, type CatSkinConfig } from './catSkins';
+import type { KeyboardLayoutId } from './keyboardLayout';
+import type { CollarColorId, KuroCatEngine3D } from './catEngine3d';
+import type {
+  CoworkBubbleEvent,
+  CoworkInputEvent,
+  CoworkInteractAction,
+  CoworkLayout,
+  CoworkPeerInfo,
+  CoworkPeerProfile,
+  CoworkPomoEvent,
+  CoworkStatusSnapshot,
+} from './coworkClient';
+import { t } from './i18n';
+
+export interface CoWorkDeskElements {
+  deskStageEl: HTMLDivElement;
+  peerSlotEl: HTMLDivElement;
+  peerCanvas2d: HTMLCanvasElement;
+  peerCanvas3d: HTMLCanvasElement;
+  peerBubbleEl: HTMLDivElement;
+  peerWaitingEl: HTMLDivElement;
+  peerWaitingTitleEl: HTMLDivElement;
+  peerWaitingSubEl: HTMLDivElement;
+  localNameplateEl: HTMLDivElement;
+  peerNameplateEl: HTMLDivElement;
+  pomoPillEl: HTMLDivElement;
+  pomoTextEl: HTMLSpanElement;
+  pomoStopBtnEl: HTMLButtonElement;
+}
+
+export interface CoWorkDeskHooks {
+  getBuiltinCats: () => CatSkinConfig[];
+  onInteractPeer: (action: CoworkInteractAction) => void;
+  onPeerSharedKey?: (vk: number, down: boolean) => void;
+  onStopPomoRequested: () => void;
+  onPomoFocusChanged: (focusing: boolean) => void;
+  onPomoCompleted: (wasBreak: boolean) => void;
+}
+
+const DEFAULT_PEER_PROFILE: CoworkPeerProfile = {
+  nickname: '',
+  catBreed: 'ragdoll',
+  customSkin: null,
+  renderMode: '3d',
+  collarColor: 'blue',
+  headphoneMode: 'off',
+  keyboardLayout: '65',
+  keyboardOrientation: 'cat',
+  tailKeyMode: 'smart',
+  tailKeyIds: [...DEFAULT_TAIL_KEY_IDS],
+};
+
+/**
+ * Owns the Partner Pet's rendering engine (2D + lazy Three.js 3D), nameplate, bubble,
+ * waiting card, cross-screen petting/tapping detection, and synchronized Pomodoro bar.
+ */
+export class CoWorkDeskController {
+  private readonly els: CoWorkDeskElements;
+  private readonly hooks: CoWorkDeskHooks;
+  private peerCanvas3d: HTMLCanvasElement;
+  private peerEngine2d: KuroCatEngine | null = null;
+  private peerEngine3d: KuroCatEngine3D | null = null;
+  private loadingPeer3d: Promise<void> | null = null;
+  private peerActive3d = false;
+  private webglUnavailable = false;
+  private enabled = false;
+  private coworkLayout: CoworkLayout = 'shared';
+  private localKbLayout: KeyboardLayoutId = '65';
+  private localKbOrient: KeyboardOrientation = 'cat';
+  private peerConnected = false;
+  private peerPrivacy = false;
+  private peerProfile: CoworkPeerProfile = { ...DEFAULT_PEER_PROFILE };
+  private localScale = 1;
+  private localFpsCap = 0;
+  private localOpacity = '1';
+  private localNickname = '';
+  private isWin7Ulw = false;
+  private peerBubbleTimer: number | null = null;
+  private lastPeerPetSentAt = 0;
+  private lastPeerTypingAt = 0;
+  private peerStatusDotTimer: number | null = null;
+  private pendingJoinWelcome = false;
+  private joinWelcomeFallbackTimer: number | null = null;
+
+  // Shared Pomodoro timer state
+  private pomoState: 'idle' | 'start' | 'break' = 'idle';
+  private pomoEndAt = 0;
+  private pomoTickTimer: number | null = null;
+
+  constructor(els: CoWorkDeskElements, hooks: CoWorkDeskHooks) {
+    this.els = els;
+    this.hooks = hooks;
+    this.peerCanvas3d = els.peerCanvas3d;
+
+    this.els.pomoStopBtnEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.hooks.onStopPomoRequested();
+    });
+  }
+
+  public setWin7Ulw(isWin7: boolean): void {
+    this.isWin7Ulw = isWin7;
+    if (this.enabled) {
+      this.activatePeerRenderEngine();
+    }
+  }
+
+  public setEnabled(enabled: boolean): void {
+    if (this.enabled === enabled) return;
+    this.enabled = enabled;
+    this.els.deskStageEl.classList.toggle('cowork-active', enabled);
+    this.els.deskStageEl.classList.toggle('cowork-shared', enabled && this.coworkLayout === 'shared');
+    this.els.peerSlotEl.classList.toggle('hidden', !enabled);
+    this.els.localNameplateEl.classList.toggle('hidden', !enabled);
+    this.els.peerNameplateEl.classList.toggle('hidden', !enabled);
+
+    if (!enabled) {
+      this.stopPomoLocal();
+      this.hidePeerBubble();
+      this.peerConnected = false;
+      this.peerPrivacy = false;
+      this.stopAndDisposePeer();
+      return;
+    }
+
+    this.ensurePeer2dEngine();
+    this.updateWaitingVisibility();
+    this.updateNameplates();
+    this.syncPeerEnginesState();
+    this.activatePeerRenderEngine();
+    this.resize();
+  }
+
+  public setLocalAppearanceParams(params: {
+    scale: number;
+    fpsCap: number;
+    cssOpacity: string;
+    nickname: string;
+    coworkLayout: CoworkLayout;
+    keyboardLayout: KeyboardLayoutId;
+    keyboardOrientation: KeyboardOrientation;
+  }): void {
+    const layoutChanged =
+      this.coworkLayout !== params.coworkLayout ||
+      this.localKbLayout !== params.keyboardLayout ||
+      this.localKbOrient !== params.keyboardOrientation;
+    this.localScale = params.scale;
+    this.localFpsCap = params.fpsCap;
+    this.localOpacity = params.cssOpacity;
+    this.localNickname = params.nickname;
+    this.coworkLayout = params.coworkLayout;
+    this.localKbLayout = params.keyboardLayout;
+    this.localKbOrient = params.keyboardOrientation;
+
+    this.els.deskStageEl.classList.toggle(
+      'cowork-shared',
+      this.enabled && this.coworkLayout === 'shared',
+    );
+    this.els.peerCanvas2d.style.opacity = this.localOpacity;
+    this.peerCanvas3d.style.opacity = this.localOpacity;
+    this.peerEngine2d?.setRenderScale(this.localScale);
+    this.peerEngine2d?.setFpsCap(this.localFpsCap);
+    this.peerEngine3d?.setFpsCap(this.localFpsCap);
+    if (this.enabled && layoutChanged) {
+      this.syncPeerEnginesState();
+      this.resize();
+    }
+    this.updateNameplates();
+  }
+
+  public resize(): void {
+    if (!this.enabled) return;
+    this.peerEngine2d?.resize();
+    this.peerEngine3d?.resize();
+  }
+
+  public isPomoFocusing(): boolean {
+    return this.pomoState === 'start';
+  }
+
+  public onConnectionStatus(status: CoworkStatusSnapshot): void {
+    if (!this.enabled) return;
+    if (status.state === 'connected' && status.peerConnected) {
+      this.peerConnected = true;
+      if (status.peerName) {
+        this.peerProfile.nickname = status.peerName;
+      }
+    } else {
+      this.peerConnected = false;
+    }
+    this.updateWaitingVisibility(status);
+    this.updateNameplates();
+  }
+
+  public onPeerJoined(peer: CoworkPeerInfo): void {
+    this.peerConnected = true;
+    this.peerPrivacy = false;
+    this.peerProfile = { ...DEFAULT_PEER_PROFILE };
+    if (peer.profile && Object.keys(peer.profile).length > 0) {
+      this.applyPeerProfile(peer.profile, peer.nickname);
+    } else if (peer.nickname) {
+      this.peerProfile.nickname = peer.nickname;
+    }
+    this.updateWaitingVisibility();
+    this.updateNameplates();
+    this.getActivePeerEngine()?.triggerHappyDemo?.(1.6);
+
+    if (this.peerProfile.nickname.trim()) {
+      this.pendingJoinWelcome = false;
+      this.showJoinWelcomeBubble();
+    } else {
+      // Zero-knowledge join carries no plaintext nickname; wait briefly for E2EE profile packet
+      this.pendingJoinWelcome = true;
+      if (this.joinWelcomeFallbackTimer !== null) {
+        window.clearTimeout(this.joinWelcomeFallbackTimer);
+      }
+      this.joinWelcomeFallbackTimer = window.setTimeout(() => {
+        this.joinWelcomeFallbackTimer = null;
+        if (this.pendingJoinWelcome && this.peerConnected) {
+          this.pendingJoinWelcome = false;
+          this.showJoinWelcomeBubble();
+        }
+      }, 650);
+    }
+  }
+
+  private showJoinWelcomeBubble(): void {
+    this.showPeerBubble({
+      emoji: '👋',
+      text: t('cowork.peer_joined_bubble', {
+        name: this.getPeerDisplayName(),
+      }),
+      ttlMs: 3600,
+    });
+  }
+
+  public onPeerLeft(): void {
+    this.peerConnected = false;
+    this.peerPrivacy = false;
+    this.pendingJoinWelcome = false;
+    if (this.joinWelcomeFallbackTimer !== null) {
+      window.clearTimeout(this.joinWelcomeFallbackTimer);
+      this.joinWelcomeFallbackTimer = null;
+    }
+    this.hidePeerBubble();
+    this.peerEngine2d?.setPrivacyMode(false);
+    this.peerEngine3d?.setPrivacyMode(false);
+    this.updateWaitingVisibility();
+    this.updateNameplates();
+  }
+
+  public applyPeerProfile(patch?: Partial<CoworkPeerProfile>, nickname?: string): void {
+    const merged: CoworkPeerProfile = {
+      ...this.peerProfile,
+      ...(patch || {}),
+    };
+    if (typeof nickname === 'string') {
+      merged.nickname = nickname;
+    }
+    this.peerProfile = merged;
+    this.syncPeerEnginesState();
+    this.activatePeerRenderEngine();
+    this.updateNameplates();
+    if (this.pendingJoinWelcome && this.peerConnected) {
+      this.pendingJoinWelcome = false;
+      if (this.joinWelcomeFallbackTimer !== null) {
+        window.clearTimeout(this.joinWelcomeFallbackTimer);
+        this.joinWelcomeFallbackTimer = null;
+      }
+      this.showJoinWelcomeBubble();
+    }
+  }
+
+  public handlePeerInput(ev: CoworkInputEvent): void {
+    if (!this.enabled || !this.peerConnected) return;
+    const eng = this.getActivePeerEngine();
+    if (!eng) return;
+
+    switch (ev.kind) {
+      case 'keyDown':
+        this.lastPeerTypingAt = performance.now();
+        this.scheduleTypingNameplateRefresh();
+        eng.onKeyDown(ev.vk, Boolean(ev.repeat));
+        if (this.coworkLayout === 'shared') {
+          this.hooks.onPeerSharedKey?.(ev.vk, true);
+        }
+        break;
+      case 'keyUp':
+        eng.onKeyUp(ev.vk);
+        if (this.coworkLayout === 'shared') {
+          this.hooks.onPeerSharedKey?.(ev.vk, false);
+        }
+        break;
+      case 'mouseMove':
+        eng.onGlobalMouseMove(ev.nx, ev.ny);
+        break;
+      case 'mouseDown':
+        this.lastPeerTypingAt = performance.now();
+        eng.onMouseDown(ev.button);
+        break;
+      case 'mouseUp':
+        eng.onMouseUp(ev.button);
+        break;
+      case 'mouseWheel':
+        eng.onMouseWheel();
+        break;
+      case 'privacyTyping':
+        eng.onPrivacyTyping();
+        break;
+    }
+  }
+
+  public handlePeerPrivacy(active: boolean): void {
+    this.peerPrivacy = Boolean(active);
+    this.peerEngine2d?.setPrivacyMode(this.peerPrivacy);
+    this.peerEngine3d?.setPrivacyMode(this.peerPrivacy);
+  }
+
+  public showPeerBubble(bubble: CoworkBubbleEvent): void {
+    if (!this.enabled) return;
+    if (this.peerBubbleTimer !== null) {
+      window.clearTimeout(this.peerBubbleTimer);
+      this.peerBubbleTimer = null;
+    }
+    const prefix = bubble.emoji ? `${bubble.emoji} ` : '';
+    const sourceTag = bubble.source ? `[${bubble.source}] ` : '';
+    this.els.peerBubbleEl.textContent = `${prefix}${sourceTag}${bubble.text}`;
+    this.els.peerBubbleEl.classList.remove('hidden');
+    const ttl = Math.max(1800, Math.min(12000, bubble.ttlMs ?? 5500));
+    this.peerBubbleTimer = window.setTimeout(() => {
+      this.hidePeerBubble();
+    }, ttl);
+  }
+
+  public hidePeerBubble(): void {
+    if (this.peerBubbleTimer !== null) {
+      window.clearTimeout(this.peerBubbleTimer);
+      this.peerBubbleTimer = null;
+    }
+    this.els.peerBubbleEl.classList.add('hidden');
+  }
+
+  public applyPomoEvent(pomo: CoworkPomoEvent): void {
+    if (pomo.state === 'stop' || pomo.durationSec <= 0) {
+      this.stopPomoLocal();
+      return;
+    }
+    const durationMs = Math.max(10, Math.min(7200, pomo.durationSec)) * 1000;
+    const endAt = (pomo.startedAt || Date.now()) + durationMs;
+    if (endAt <= Date.now()) {
+      this.stopPomoLocal();
+      return;
+    }
+    this.pomoState = pomo.state;
+    this.pomoEndAt = endAt;
+    this.els.pomoPillEl.classList.remove('hidden');
+    this.els.pomoPillEl.classList.toggle('is-break', pomo.state === 'break');
+    this.hooks.onPomoFocusChanged(this.pomoState === 'start');
+    this.syncPeerHeadphones();
+    this.renderPomoTick();
+    if (this.pomoTickTimer !== null) {
+      window.clearInterval(this.pomoTickTimer);
+    }
+    this.pomoTickTimer = window.setInterval(() => this.renderPomoTick(), 500);
+  }
+
+  public stopPomoLocal(): void {
+    const wasFocusing = this.pomoState === 'start';
+    this.pomoState = 'idle';
+    this.pomoEndAt = 0;
+    if (this.pomoTickTimer !== null) {
+      window.clearInterval(this.pomoTickTimer);
+      this.pomoTickTimer = null;
+    }
+    this.els.pomoPillEl.classList.add('hidden');
+    if (wasFocusing) {
+      this.hooks.onPomoFocusChanged(false);
+    }
+    this.syncPeerHeadphones();
+  }
+
+  public onPeerWindowCursor(slotRelX: number, slotRelY: number, overPeerCat: boolean): void {
+    if (!this.enabled || !this.peerConnected) return;
+    const eng = this.getActivePeerEngine();
+    if (!eng) return;
+    eng.onWindowCursor(slotRelX, slotRelY, overPeerCat);
+    if (overPeerCat) {
+      const now = performance.now();
+      if (now - this.lastPeerPetSentAt > 1400) {
+        this.lastPeerPetSentAt = now;
+        const isChin = slotRelY >= 0.45 && slotRelY <= 0.62 && slotRelX >= 0.36 && slotRelX <= 0.64;
+        this.hooks.onInteractPeer(isChin ? 'chin' : 'pet');
+      }
+    }
+  }
+
+  public onPeerTapAtClientPoint(clientX: number, clientY: number): CatHitZone {
+    if (!this.enabled || !this.peerConnected) return null;
+    const eng = this.getActivePeerEngine();
+    if (!eng) return null;
+    const zone = eng.onCatTapAtClientPoint(clientX, clientY);
+    if (!zone) return null;
+    if (zone === 'nose') {
+      this.hooks.onInteractPeer('boop');
+    } else if (zone === 'tail') {
+      this.hooks.onInteractPeer('poke');
+    } else if (zone === 'chin') {
+      this.hooks.onInteractPeer('chin');
+    } else if (zone === 'head') {
+      this.hooks.onInteractPeer('pet');
+    } else if (zone === 'body') {
+      this.hooks.onInteractPeer('wake');
+    }
+    return zone;
+  }
+
+  public hitTestPeerZoneAtClientPoint(clientX: number, clientY: number): CatHitZone {
+    if (!this.enabled || !this.peerConnected) return null;
+    const eng = this.getActivePeerEngine();
+    if (!eng) return null;
+    return eng.hitTestCatZoneAtClientPoint(clientX, clientY);
+  }
+
+  public setPeerHoverCursor(hover: boolean): void {
+    this.els.peerCanvas2d.classList.toggle('pet-hover', hover);
+    this.peerCanvas3d.classList.toggle('pet-hover', hover);
+  }
+
+  public setPeerDraggingVisual(dragging: boolean): void {
+    this.els.peerCanvas2d.classList.toggle('pet-dragging', dragging);
+    this.peerCanvas3d.classList.toggle('pet-dragging', dragging);
+  }
+
+  public getPeerDisplayName(): string {
+    return this.peerProfile.nickname.trim() || t('cowork.default_peer_name');
+  }
+
+  public getPeerActiveCanvas(): HTMLCanvasElement {
+    return this.peerActive3d ? this.peerCanvas3d : this.els.peerCanvas2d;
+  }
+
+  public playPeerCelebration(): void {
+    this.getActivePeerEngine()?.triggerHappyDemo?.(2.2);
+  }
+
+  private renderPomoTick(): void {
+    if (this.pomoState === 'idle') return;
+    const remainingMs = this.pomoEndAt - Date.now();
+    if (remainingMs <= 0) {
+      const wasBreak = this.pomoState === 'break';
+      this.stopPomoLocal();
+      this.playPeerCelebration();
+      this.hooks.onPomoCompleted(wasBreak);
+      return;
+    }
+    const totalSec = Math.ceil(remainingMs / 1000);
+    const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
+    const ss = String(totalSec % 60).padStart(2, '0');
+    const prefix =
+      this.pomoState === 'break'
+        ? `☕ ${t('cowork.pomo_break_label')}`
+        : `🍅 ${t('cowork.pomo_focus_label')}`;
+    this.els.pomoTextEl.textContent = `${prefix} ${mm}:${ss}`;
+  }
+
+  private scheduleTypingNameplateRefresh(): void {
+    this.updateNameplates();
+    if (this.peerStatusDotTimer !== null) {
+      window.clearTimeout(this.peerStatusDotTimer);
+    }
+    this.peerStatusDotTimer = window.setTimeout(() => {
+      this.peerStatusDotTimer = null;
+      this.updateNameplates();
+    }, 3200);
+  }
+
+  private updateNameplates(): void {
+    if (!this.enabled) return;
+    const myName = this.localNickname.trim() || t('cowork.default_me_name');
+    this.els.localNameplateEl.textContent = `● ${myName}`;
+
+    if (this.peerConnected) {
+      const typing = performance.now() - this.lastPeerTypingAt < 3000;
+      const stateTag = this.peerPrivacy
+        ? `🙈`
+        : typing
+          ? `⌨️`
+          : `🟢`;
+      this.els.peerNameplateEl.textContent = `${stateTag} ${this.getPeerDisplayName()}`;
+      this.els.peerNameplateEl.classList.add('is-online');
+    } else {
+      this.els.peerNameplateEl.textContent = `○ ${t('cowork.waiting_short')}`;
+      this.els.peerNameplateEl.classList.remove('is-online');
+    }
+  }
+
+  private updateWaitingVisibility(status?: CoworkStatusSnapshot): void {
+    const showWaiting = this.enabled && !this.peerConnected;
+    this.els.peerWaitingEl.classList.toggle('hidden', !showWaiting);
+    this.els.peerCanvas2d.classList.toggle('peer-ghost', showWaiting);
+    this.peerCanvas3d.classList.toggle('peer-ghost', showWaiting);
+
+    if (!showWaiting) return;
+    if (status?.state === 'connecting') {
+      this.els.peerWaitingTitleEl.textContent = t('cowork.overlay_connecting');
+      this.els.peerWaitingSubEl.textContent = status.room ? `# ${status.room}` : '';
+    } else if (status?.state === 'room_full') {
+      this.els.peerWaitingTitleEl.textContent = t('cowork.overlay_room_full');
+      this.els.peerWaitingSubEl.textContent = t('cowork.overlay_change_room');
+    } else if (status?.state === 'error') {
+      this.els.peerWaitingTitleEl.textContent = t('cowork.overlay_reconnecting');
+      this.els.peerWaitingSubEl.textContent = status.room ? `# ${status.room}` : t('cowork.overlay_check_menu');
+    } else {
+      this.els.peerWaitingTitleEl.textContent = t('cowork.overlay_waiting');
+      this.els.peerWaitingSubEl.textContent = status?.room
+        ? `${t('cowork.room_prefix')} ${status.room}`
+        : t('cowork.overlay_open_menu');
+    }
+  }
+
+  private resolvePeerSkin(): CatSkinConfig {
+    if (this.peerProfile.customSkin && this.peerProfile.customSkin.id) {
+      return this.peerProfile.customSkin;
+    }
+    const cats = this.hooks.getBuiltinCats();
+    const found =
+      cats.find((c) => c.id === this.peerProfile.catBreed) ??
+      DEFAULT_BUILTIN_CATS.find((c) => c.id === this.peerProfile.catBreed) ??
+      cats[1] ??
+      DEFAULT_BUILTIN_CATS[1] ??
+      DEFAULT_BUILTIN_CATS[0];
+    return found;
+  }
+
+  private shouldPeerWearHeadphones(): boolean {
+    if (this.peerProfile.catBreed === 'dafeiyu') return false;
+    if (this.pomoState === 'start') return true;
+    return this.peerProfile.headphoneMode === 'on';
+  }
+
+  private syncPeerHeadphones(): void {
+    const wear = this.shouldPeerWearHeadphones();
+    this.peerEngine2d?.setHeadphones(wear);
+    this.peerEngine3d?.setHeadphones(wear);
+  }
+
+  private wantsPeer3D(): boolean {
+    return (
+      this.enabled &&
+      this.peerProfile.renderMode !== '2d' &&
+      this.peerProfile.catBreed !== 'dafeiyu' &&
+      !this.isWin7Ulw &&
+      !this.webglUnavailable
+    );
+  }
+
+  private ensurePeer2dEngine(): void {
+    if (this.peerEngine2d) return;
+    this.peerEngine2d = new KuroCatEngine(this.els.peerCanvas2d, { containerSized: true });
+    this.peerEngine2d.showKeyBubbles = false;
+    this.syncPeerEnginesState();
+    this.peerEngine2d.start();
+  }
+
+  private syncPeerEnginesState(): void {
+    const skin = this.resolvePeerSkin();
+    const isShared = this.coworkLayout === 'shared';
+    const kbLayout: KeyboardLayoutId = isShared
+      ? this.localKbLayout
+      : this.peerProfile.keyboardLayout === '108'
+        ? '108'
+        : '65';
+    const kbOrient: KeyboardOrientation = isShared
+      ? this.localKbOrient
+      : this.peerProfile.keyboardOrientation === 'viewer'
+        ? 'viewer'
+        : 'cat';
+    const sharedPose = isShared ? 'right' : 'solo';
+    const tailMode: TailKeyMode =
+      this.peerProfile.tailKeyMode === 'custom' ||
+      this.peerProfile.tailKeyMode === 'edge' ||
+      this.peerProfile.tailKeyMode === 'off'
+        ? this.peerProfile.tailKeyMode
+        : 'smart';
+    const tailIds = Array.isArray(this.peerProfile.tailKeyIds)
+      ? this.peerProfile.tailKeyIds
+      : [...DEFAULT_TAIL_KEY_IDS];
+    const collar: CollarColorId =
+      this.peerProfile.collarColor === 'red' ||
+      this.peerProfile.collarColor === 'blue' ||
+      this.peerProfile.collarColor === 'pink' ||
+      this.peerProfile.collarColor === 'green'
+        ? this.peerProfile.collarColor
+        : 'none';
+    const wearHeadphones = this.shouldPeerWearHeadphones();
+
+    if (this.peerEngine2d) {
+      this.peerEngine2d.showKeyBubbles = false;
+      this.peerEngine2d.setCoWorkSharedPose(sharedPose);
+      this.peerEngine2d.setCatAppearance(skin.id, skin);
+      this.peerEngine2d.setHeadphones(wearHeadphones);
+      this.peerEngine2d.setKeyboardConfig(kbLayout, kbOrient);
+      this.peerEngine2d.setTailKeyConfig(tailMode, tailIds);
+      this.peerEngine2d.setPrivacyMode(this.peerPrivacy);
+      this.peerEngine2d.setFpsCap(this.localFpsCap);
+      this.peerEngine2d.setRenderScale(this.localScale);
+    }
+
+    if (this.peerEngine3d) {
+      this.peerEngine3d.showKeyBubbles = false;
+      this.peerEngine3d.setRenderStyle('3d');
+      this.peerEngine3d.setCatSkin(skin);
+      this.peerEngine3d.setCollar(collar);
+      this.peerEngine3d.setHeadphones(wearHeadphones);
+      this.peerEngine3d.setKeyboardConfig(kbLayout, kbOrient);
+      this.peerEngine3d.setCoWorkSharedPose(sharedPose);
+      this.peerEngine3d.setTailKeyConfig(tailMode, tailIds);
+      this.peerEngine3d.setPrivacyMode(this.peerPrivacy);
+      this.peerEngine3d.setFpsCap(this.localFpsCap);
+      this.peerEngine3d.resize();
+    }
+  }
+
+  private activatePeerRenderEngine(): void {
+    if (!this.enabled) return;
+    const want3d = this.wantsPeer3D();
+    if (!want3d) {
+      if (this.peerActive3d) {
+        this.peerEngine3d?.stop();
+        this.peerCanvas3d.classList.add('hidden');
+        this.els.peerCanvas2d.classList.remove('hidden');
+        this.ensurePeer2dEngine();
+        this.peerEngine2d?.resize();
+        this.peerEngine2d?.start();
+        this.peerActive3d = false;
+      }
+      return;
+    }
+
+    if (this.peerEngine3d) {
+      if (this.peerEngine3d.isContextLost()) {
+        this.disposePeer3d();
+      } else {
+        this.syncPeerEnginesState();
+        if (!this.peerActive3d) {
+          this.peerEngine2d?.stop();
+          this.els.peerCanvas2d.classList.add('hidden');
+          this.peerCanvas3d.classList.remove('hidden');
+          this.peerEngine3d.resize();
+          this.peerEngine3d.start();
+          this.peerActive3d = true;
+        }
+        return;
+      }
+    }
+
+    if (!this.loadingPeer3d) {
+      this.loadingPeer3d = import('./catEngine3d')
+        .then(({ KuroCatEngine3D }) => {
+          if (!this.enabled) return;
+          const created = new KuroCatEngine3D(this.peerCanvas3d, { embedded: false });
+          if (created.isContextLost()) {
+            created.dispose();
+            throw new Error('Peer WebGL context lost immediately');
+          }
+          this.peerEngine3d = created;
+          this.peerCanvas3d.style.opacity = this.localOpacity;
+          this.activatePeerRenderEngine();
+        })
+        .catch((err) => {
+          console.warn('Peer 3D WebGL unavailable, falling back to 2D:', err);
+          this.webglUnavailable = true;
+          this.peerActive3d = false;
+          this.peerCanvas3d.classList.add('hidden');
+          this.els.peerCanvas2d.classList.remove('hidden');
+          this.ensurePeer2dEngine();
+          this.peerEngine2d?.resize();
+          this.peerEngine2d?.start();
+        })
+        .finally(() => {
+          this.loadingPeer3d = null;
+        });
+    }
+  }
+
+  private disposePeer3d(): void {
+    if (!this.peerEngine3d) return;
+    const old = this.peerEngine3d;
+    this.peerEngine3d = null;
+    this.peerActive3d = false;
+    old.dispose();
+    const fresh = document.createElement('canvas');
+    fresh.id = 'peer-canvas-3d';
+    fresh.className = 'peer-canvas hidden';
+    fresh.style.opacity = this.localOpacity;
+    this.peerCanvas3d.replaceWith(fresh);
+    this.peerCanvas3d = fresh;
+  }
+
+  private stopAndDisposePeer(): void {
+    this.peerEngine2d?.stop();
+    this.peerEngine2d?.releaseCachedResources();
+    this.disposePeer3d();
+  }
+
+  private getActivePeerEngine(): KuroCatEngine | KuroCatEngine3D | null {
+    if (this.peerActive3d && this.peerEngine3d) return this.peerEngine3d;
+    return this.peerEngine2d;
+  }
+}

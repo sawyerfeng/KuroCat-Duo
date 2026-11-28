@@ -7,7 +7,7 @@ use windows_sys::Win32::Graphics::Gdi::{EnumDisplayDevicesW, DISPLAY_DEVICEW};
 use windows_sys::Win32::UI::WindowsAndMessaging::EDD_GET_DEVICE_INTERFACE_NAME;
 
 use crate::config::{save_settings, AppSettings};
-use crate::{win7_layered, win_needs_win7_ulw, window_dimensions, AppState};
+use crate::{win7_layered, win_needs_win7_ulw, window_dimensions_for, AppState};
 
 const DISPLAY_ITEM_PREFIX: &str = "win_display:";
 const FREE_PLACEMENT_ITEM: &str = "win_display_free";
@@ -126,7 +126,12 @@ fn placement(
     preferred: Option<&str>,
     settings: &AppSettings,
 ) -> Option<Placement> {
-    let (width, height) = window_dimensions(&settings.keyboard_layout, settings.scale);
+    let (width, height) = window_dimensions_for(
+        &settings.keyboard_layout,
+        settings.scale,
+        false,
+        &settings.cowork_layout,
+    );
     Some(bottom_right(
         target_display(displays, preferred)?,
         width,

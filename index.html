@@ -6,9 +6,29 @@
     <title>KuroCat</title>
   </head>
   <body>
-    <canvas id="pet-canvas"></canvas>
-    <canvas id="pet-canvas-3d" class="hidden"></canvas>
-    <div id="agent-bubble" class="agent-bubble hidden" role="status" aria-live="polite"></div>
+    <div id="desk-stage" class="desk-stage">
+      <div id="local-pet-slot" class="pet-slot">
+        <canvas id="pet-canvas"></canvas>
+        <canvas id="pet-canvas-3d" class="hidden"></canvas>
+        <div id="agent-bubble" class="agent-bubble hidden" role="status" aria-live="polite"></div>
+        <div id="local-nameplate" class="pet-nameplate hidden">● Me</div>
+      </div>
+      <div id="peer-pet-slot" class="pet-slot peer-slot hidden">
+        <canvas id="peer-canvas" class="peer-canvas"></canvas>
+        <canvas id="peer-canvas-3d" class="peer-canvas hidden"></canvas>
+        <div id="peer-bubble" class="agent-bubble peer-bubble hidden" role="status" aria-live="polite"></div>
+        <div id="peer-waiting" class="peer-waiting hidden">
+          <div class="peer-waiting-title" id="peer-waiting-title">等待队友加入…</div>
+          <div class="peer-waiting-sub" id="peer-waiting-sub"></div>
+        </div>
+        <div id="peer-nameplate" class="pet-nameplate peer-nameplate hidden">○ Waiting</div>
+      </div>
+    </div>
+
+    <div id="cowork-pomo-pill" class="cowork-pomo-pill hidden" role="status" aria-live="polite">
+      <span id="cowork-pomo-text">🍅 25:00</span>
+      <button id="btn-cowork-pomo-stop" class="cowork-pomo-stop" type="button" title="Stop">×</button>
+    </div>
 
     <div id="update-toast" class="update-toast hidden" role="status" aria-live="polite">
       <span class="update-toast-text" id="update-toast-text">✨ 新版本</span>

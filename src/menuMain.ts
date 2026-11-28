@@ -5,6 +5,13 @@ import { DEFAULT_TAIL_KEY_IDS, type KeyboardOrientation, type TailKeyMode } from
 import { DEFAULT_BUILTIN_CATS, type CatSkinConfig } from './catSkins';
 import type { KeyboardLayoutId } from './keyboardLayout';
 import {
+  generateRoomCode,
+  normalizeRoomCode,
+  type CoworkLayout,
+  type CoworkMode,
+  type CoworkStatusSnapshot,
+} from './coworkClient';
+import {
   applyDomTranslations,
   isMacPlatform,
   localizeBreedName,
@@ -43,6 +50,26 @@ interface AppSettings {
   headphoneMode?: 'auto' | 'on' | 'off';
   fpsCap?: number;
   language?: string;
+  coworkEnabled?: boolean;
+  coworkMode?: CoworkMode;
+  coworkRelayUrl?: string;
+  coworkRoomCode?: string;
+  coworkLanPort?: number;
+  coworkLanHostUrl?: string;
+  coworkNickname?: string;
+  coworkPrivacyMask?: boolean;
+  coworkSyncAi?: boolean;
+  coworkLayout?: CoworkLayout;
+}
+
+interface CoworkHostInfo {
+  running: boolean;
+  port: number;
+  lanIp: string;
+  wsUrl: string;
+  localUrl: string;
+  roomPin: string;
+  peerCount: number;
 }
 
 interface UpdateInfo {
@@ -70,7 +97,7 @@ interface AdminStatus {
   macInputDiag?: boolean;
 }
 
-type MenuTabId = 'appearance' | 'interact' | 'system';
+type MenuTabId = 'appearance' | 'interact' | 'cowork' | 'system';
 
 let settings: AppSettings = {
   x: null,
@@ -102,6 +129,16 @@ let settings: AppSettings = {
   headphoneMode: 'off',
   fpsCap: 0,
   language: 'auto',
+  coworkEnabled: false,
+  coworkMode: 'relay',
+  coworkRelayUrl: 'ws://127.0.0.1:27423',
+  coworkRoomCode: '',
+  coworkLanPort: 27422,
+  coworkLanHostUrl: '',
+  coworkNickname: '',
+  coworkPrivacyMask: true,
+  coworkSyncAi: true,
+  coworkLayout: 'shared',
 };
 
 let catList: CatSkinConfig[] = [...DEFAULT_BUILTIN_CATS];
@@ -138,6 +175,106 @@ const obsPortPillEl = document.getElementById('obs-port-pill') as HTMLSpanElemen
 const liveCardBodyEl = document.getElementById('live-card-body') as HTMLDivElement | null;
 const btnCheckUpdateEl = document.getElementById('btn-check-update') as HTMLButtonElement | null;
 const lockKbdEl = document.getElementById('lock-kbd') as HTMLElement | null;
+
+// Co-Work elements
+const coworkStatusDotEl = document.getElementById('cowork-status-dot') as HTMLSpanElement | null;
+const coworkStatusBadgeEl = document.getElementById('cowork-status-badge') as HTMLSpanElement | null;
+const coworkNicknameInputEl = document.getElementById('cowork-nickname-input') as HTMLInputElement | null;
+const coworkPanelRelayEl = document.getElementById('cowork-panel-relay') as HTMLDivElement | null;
+const coworkPanelLanHostEl = document.getElementById('cowork-panel-lan-host') as HTMLDivElement | null;
+const coworkPanelLanJoinEl = document.getElementById('cowork-panel-lan-join') as HTMLDivElement | null;
+const coworkRelayUrlEl = document.getElementById('cowork-relay-url') as HTMLInputElement | null;
+const coworkRoomCodeEl = document.getElementById('cowork-room-code') as HTMLInputElement | null;
+const coworkLanPortEl = document.getElementById('cowork-lan-port') as HTMLInputElement | null;
+const coworkLanPinEl = document.getElementById('cowork-lan-pin') as HTMLInputElement | null;
+const coworkLanHostUrlEl = document.getElementById('cowork-lan-host-url') as HTMLInputElement | null;
+const coworkLanJoinPinEl = document.getElementById('cowork-lan-join-pin') as HTMLInputElement | null;
+const coworkHostAddrEl = document.getElementById('cowork-host-addr') as HTMLSpanElement | null;
+const coworkCustomBubbleEl = document.getElementById('cowork-custom-bubble') as HTMLInputElement | null;
+
+let coworkStatus: CoworkStatusSnapshot = {
+  state: 'off',
+  mode: 'relay',
+  room: '',
+  peerConnected: false,
+  peerName: '',
+  detail: '',
+};
+let coworkHostInfo: CoworkHostInfo | null = null;
+
+function renderCoworkStatus(): void {
+  if (!coworkStatusDotEl || !coworkStatusBadgeEl) return;
+  coworkStatusDotEl.classList.remove('is-online', 'is-waiting', 'is-error');
+  if (!settings.coworkEnabled || coworkStatus.state === 'off') {
+    coworkStatusBadgeEl.textContent = t('cowork.status_off');
+    return;
+  }
+  switch (coworkStatus.state) {
+    case 'connected':
+      coworkStatusDotEl.classList.add('is-online');
+      coworkStatusBadgeEl.textContent = coworkStatus.peerName
+        ? `${t('cowork.status_connected')} · ${coworkStatus.peerName}`
+        : t('cowork.status_connected');
+      break;
+    case 'waiting':
+      coworkStatusDotEl.classList.add('is-waiting');
+      coworkStatusBadgeEl.textContent = coworkStatus.room
+        ? `${t('cowork.status_waiting')} · ${coworkStatus.room}`
+        : t('cowork.status_waiting');
+      break;
+    case 'connecting':
+      coworkStatusDotEl.classList.add('is-waiting');
+      coworkStatusBadgeEl.textContent = t('cowork.status_connecting');
+      break;
+    case 'room_full':
+      coworkStatusDotEl.classList.add('is-error');
+      coworkStatusBadgeEl.textContent = t('cowork.status_room_full');
+      break;
+    default:
+      coworkStatusDotEl.classList.add('is-error');
+      coworkStatusBadgeEl.textContent = t('cowork.status_error');
+      break;
+  }
+}
+
+async function refreshCoworkHostInfo(): Promise<void> {
+  try {
+    coworkHostInfo = await invoke<CoworkHostInfo>('get_cowork_host_info');
+    if (coworkHostAddrEl && coworkHostInfo) {
+      coworkHostAddrEl.textContent = coworkHostInfo.wsUrl;
+    }
+  } catch {
+    if (coworkHostAddrEl) {
+      coworkHostAddrEl.textContent = `ws://127.0.0.1:${settings.coworkLanPort || 27422}`;
+    }
+  }
+}
+
+function readCoworkFormPatch(): Partial<AppSettings> {
+  const mode: CoworkMode =
+    settings.coworkMode === 'lan_host' || settings.coworkMode === 'lan_join'
+      ? settings.coworkMode
+      : 'relay';
+  const rawPin =
+    mode === 'lan_host'
+      ? coworkLanPinEl?.value ?? settings.coworkRoomCode ?? ''
+      : mode === 'lan_join'
+        ? coworkLanJoinPinEl?.value ?? settings.coworkRoomCode ?? ''
+        : coworkRoomCodeEl?.value ?? settings.coworkRoomCode ?? '';
+  let roomCode = normalizeRoomCode(rawPin);
+  if (mode === 'relay' && !roomCode) {
+    roomCode = generateRoomCode();
+  }
+  const portNum = Number(coworkLanPortEl?.value || settings.coworkLanPort || 27422);
+  const coworkLanPort = Number.isFinite(portNum) && portNum >= 1024 && portNum <= 65535 ? Math.round(portNum) : 27422;
+  return {
+    coworkNickname: (coworkNicknameInputEl?.value ?? settings.coworkNickname ?? '').trim().slice(0, 24),
+    coworkRelayUrl: (coworkRelayUrlEl?.value ?? settings.coworkRelayUrl ?? 'ws://127.0.0.1:27423').trim(),
+    coworkRoomCode: roomCode,
+    coworkLanPort,
+    coworkLanHostUrl: (coworkLanHostUrlEl?.value ?? settings.coworkLanHostUrl ?? '').trim(),
+  };
+}
 
 function formatBreedPillLabel(cat: CatSkinConfig): string {
   const displayName = localizeBreedName(cat.id, cat.name, cat.builtin);
@@ -267,6 +404,37 @@ function syncUI(): void {
   setToggleSwitch('sw-obs-hide', Boolean(settings.obsEnabled && settings.obsHidePet));
   setToggleSwitch('sw-live', Boolean(settings.liveCaptureEnabled));
   setToggleSwitch('sw-live-hide', Boolean(settings.liveCaptureEnabled && settings.liveHidePet));
+  setToggleSwitch('sw-cowork', Boolean(settings.coworkEnabled));
+  setToggleSwitch('sw-cowork-privacy', settings.coworkPrivacyMask !== false);
+  setToggleSwitch('sw-cowork-ai', settings.coworkSyncAi !== false);
+
+  const coworkLayout: CoworkLayout = settings.coworkLayout === 'dual' ? 'dual' : 'shared';
+  document.querySelectorAll<HTMLButtonElement>('[data-coworklayout]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.coworklayout === coworkLayout);
+  });
+  const coworkMode: CoworkMode =
+    settings.coworkMode === 'lan_host' || settings.coworkMode === 'lan_join'
+      ? settings.coworkMode
+      : 'relay';
+  document.querySelectorAll<HTMLButtonElement>('[data-coworkmode]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.coworkmode === coworkMode);
+  });
+  coworkPanelRelayEl?.classList.toggle('hidden', coworkMode !== 'relay');
+  coworkPanelLanHostEl?.classList.toggle('hidden', coworkMode !== 'lan_host');
+  coworkPanelLanJoinEl?.classList.toggle('hidden', coworkMode !== 'lan_join');
+
+  const syncInputIfUnfocused = (el: HTMLInputElement | null, value: string) => {
+    if (!el || document.activeElement === el) return;
+    el.value = value;
+  };
+  syncInputIfUnfocused(coworkNicknameInputEl, settings.coworkNickname || '');
+  syncInputIfUnfocused(coworkRelayUrlEl, settings.coworkRelayUrl || 'ws://127.0.0.1:27423');
+  syncInputIfUnfocused(coworkRoomCodeEl, settings.coworkRoomCode || '');
+  syncInputIfUnfocused(coworkLanPortEl, String(settings.coworkLanPort || 27422));
+  syncInputIfUnfocused(coworkLanPinEl, settings.coworkRoomCode || '');
+  syncInputIfUnfocused(coworkLanHostUrlEl, settings.coworkLanHostUrl || '');
+  syncInputIfUnfocused(coworkLanJoinPinEl, settings.coworkRoomCode || '');
+  renderCoworkStatus();
 
   if (btnHeaderLockEl) {
     btnHeaderLockEl.classList.toggle('is-locked', settings.clickThroughLocked);
@@ -618,18 +786,41 @@ async function bootstrap(): Promise<void> {
     const tabBtn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-tab]');
     if (tabBtn) {
       const next = tabBtn.dataset.tab;
-      if (next === 'appearance' || next === 'interact' || next === 'system') {
+      if (next === 'appearance' || next === 'interact' || next === 'cowork' || next === 'system') {
         switchTab(next);
+        if (next === 'cowork') {
+          void refreshCoworkHostInfo();
+        }
       }
       return;
     }
 
     const target = (e.target as HTMLElement).closest<HTMLElement>(
-      '[data-action], [data-breed], [data-rendermode], [data-collar], [data-headphonemode], [data-kblayout], [data-kborient], [data-tailmode], [data-fpscap], [data-livechroma]',
+      '[data-action], [data-breed], [data-rendermode], [data-collar], [data-headphonemode], [data-kblayout], [data-kborient], [data-tailmode], [data-fpscap], [data-livechroma], [data-coworkmode], [data-coworklayout], [data-cowork-bubble]',
     );
     if (!target) return;
 
     void initReadyPromise.then(() => {
+      const coworkLayoutAttr = target.dataset.coworklayout;
+      if (coworkLayoutAttr === 'shared' || coworkLayoutAttr === 'dual') {
+        void applySettingsPatch({ ...readCoworkFormPatch(), coworkLayout: coworkLayoutAttr });
+        return;
+      }
+
+      const coworkModeAttr = target.dataset.coworkmode;
+      if (coworkModeAttr === 'relay' || coworkModeAttr === 'lan_host' || coworkModeAttr === 'lan_join') {
+        const formPatch = readCoworkFormPatch();
+        void applySettingsPatch({ ...formPatch, coworkMode: coworkModeAttr }).then(() => {
+          void refreshCoworkHostInfo();
+        });
+        return;
+      }
+
+      const quickBubble = target.dataset.coworkBubble;
+      if (quickBubble) {
+        void invoke('cowork_action', { payload: { type: 'send_bubble', text: quickBubble } });
+        return;
+      }
       const liveChromaAttr = target.dataset.livechroma;
       if (liveChromaAttr === 'blue' || liveChromaAttr === 'green' || liveChromaAttr === 'magenta') {
         void applySettingsPatch({ liveChromaColor: liveChromaAttr });
@@ -753,6 +944,91 @@ async function bootstrap(): Promise<void> {
           }
           break;
         }
+        case 'toggle-cowork': {
+          const nextOn = !settings.coworkEnabled;
+          const formPatch = readCoworkFormPatch();
+          if (nextOn && (settings.coworkMode ?? 'relay') === 'relay' && !formPatch.coworkRoomCode) {
+            formPatch.coworkRoomCode = generateRoomCode();
+          }
+          void applySettingsPatch({ ...formPatch, coworkEnabled: nextOn }).then(() => {
+            void refreshCoworkHostInfo();
+          });
+          break;
+        }
+        case 'cowork-gen-room': {
+          const code = generateRoomCode();
+          if (coworkRoomCodeEl) coworkRoomCodeEl.value = code;
+          void applySettingsPatch({ ...readCoworkFormPatch(), coworkRoomCode: code });
+          break;
+        }
+        case 'cowork-copy-room': {
+          const code = normalizeRoomCode(coworkRoomCodeEl?.value || settings.coworkRoomCode || '');
+          if (!code) break;
+          void copyText(code).then(() => {
+            const btn = document.getElementById('btn-copy-room');
+            if (btn) {
+              btn.textContent = t('menu.copied_hint');
+              btn.classList.add('copied');
+              setTimeout(() => {
+                btn.classList.remove('copied');
+                btn.textContent = t('cowork.btn_copy');
+              }, 1600);
+            }
+          });
+          break;
+        }
+        case 'cowork-copy-host': {
+          const addr = coworkHostInfo?.wsUrl || coworkHostAddrEl?.textContent || '';
+          if (!addr) break;
+          void copyText(addr).then(() => {
+            const btn = document.getElementById('btn-copy-host');
+            if (btn) {
+              btn.textContent = t('menu.copied_hint');
+              btn.classList.add('copied');
+              setTimeout(() => {
+                btn.classList.remove('copied');
+                btn.textContent = t('cowork.btn_copy_addr');
+              }, 1600);
+            }
+          });
+          break;
+        }
+        case 'cowork-save-connect': {
+          const formPatch = readCoworkFormPatch();
+          void applySettingsPatch({ ...formPatch, coworkEnabled: true }).then(() => {
+            void refreshCoworkHostInfo();
+            void invoke('cowork_action', { payload: { type: 'reconnect' } });
+          });
+          break;
+        }
+        case 'cowork-send-bubble': {
+          const text = (coworkCustomBubbleEl?.value || '').trim();
+          if (!text) break;
+          if (coworkCustomBubbleEl) coworkCustomBubbleEl.value = '';
+          void invoke('cowork_action', { payload: { type: 'send_bubble', text } });
+          break;
+        }
+        case 'cowork-pet-peer':
+          void invoke('cowork_action', { payload: { type: 'interact_peer', action: 'pet' } });
+          break;
+        case 'cowork-wake-peer':
+          void invoke('cowork_action', { payload: { type: 'interact_peer', action: 'wake' } });
+          break;
+        case 'cowork-pomo-focus':
+          void invoke('cowork_action', { payload: { type: 'pomo_start', durationSec: 25 * 60 } });
+          break;
+        case 'cowork-pomo-break':
+          void invoke('cowork_action', { payload: { type: 'pomo_break', durationSec: 5 * 60 } });
+          break;
+        case 'cowork-pomo-stop':
+          void invoke('cowork_action', { payload: { type: 'pomo_stop' } });
+          break;
+        case 'toggle-cowork-privacy':
+          void applySettingsPatch({ coworkPrivacyMask: !(settings.coworkPrivacyMask !== false) });
+          break;
+        case 'toggle-cowork-ai':
+          void applySettingsPatch({ coworkSyncAi: !(settings.coworkSyncAi !== false) });
+          break;
         case 'toggle-mcp':
           void applySettingsPatch({ mcpEnabled: !settings.mcpEnabled });
           break;
@@ -843,7 +1119,7 @@ async function bootstrap(): Promise<void> {
     const qBreed = params.get('breed');
     if (qBreed) settings.catBreed = qBreed;
     const qTab = params.get('tab');
-    if (qTab === 'appearance' || qTab === 'interact' || qTab === 'system') activeTab = qTab;
+    if (qTab === 'appearance' || qTab === 'interact' || qTab === 'cowork' || qTab === 'system') activeTab = qTab;
     // Populate all 7 built-in cats for realistic layout verification outside Tauri
     catList = [
       ...DEFAULT_BUILTIN_CATS.slice(0, 2),
@@ -933,11 +1209,37 @@ async function bootstrap(): Promise<void> {
     });
   }
 
+  coworkCustomBubbleEl?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const text = coworkCustomBubbleEl.value.trim();
+      if (!text) return;
+      coworkCustomBubbleEl.value = '';
+      void invoke('cowork_action', { payload: { type: 'send_bubble', text } });
+    }
+  });
+
   if (!inTauri) return;
+
+  void invoke<CoworkStatusSnapshot>('get_cowork_status')
+    .then((st) => {
+      if (st) {
+        coworkStatus = st;
+        renderCoworkStatus();
+      }
+    })
+    .catch(() => {});
+  void refreshCoworkHostInfo();
+
+  await listen<CoworkStatusSnapshot>('kuro-cowork-status', (ev) => {
+    coworkStatus = ev.payload;
+    renderCoworkStatus();
+  });
 
   await listen<AppSettings>('kuro-settings', (ev) => {
     settings = ev.payload;
     syncUI();
+    void refreshCoworkHostInfo();
   });
 
   await listen<CatSkinConfig[]>('kuro-cats', (ev) => {
@@ -987,6 +1289,15 @@ async function bootstrap(): Promise<void> {
       }
       syncUI();
       renderFooterUpdateState();
+      void invoke<CoworkStatusSnapshot>('get_cowork_status')
+        .then((st) => {
+          if (st) {
+            coworkStatus = st;
+            renderCoworkStatus();
+          }
+        })
+        .catch(() => {});
+      void refreshCoworkHostInfo();
       if (tabBodyEl) tabBodyEl.scrollTop = 0;
     } catch {}
   });

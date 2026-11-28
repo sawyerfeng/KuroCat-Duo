@@ -1,0 +1,913 @@
+import type { CatSkinConfig } from './catSkins';
+import type { KeyboardOrientation, TailKeyMode } from './catEngine';
+import type { KeyboardLayoutId } from './keyboardLayout';
+import type { CollarColorId } from './catEngine3d';
+
+export type CoworkMode = 'relay' | 'lan_host' | 'lan_join';
+export type CoworkLayout = 'shared' | 'dual';
+export type CoworkRenderMode = '2d' | '3d';
+export type CoworkHeadphoneMode = 'auto' | 'on' | 'off';
+export type CoworkInteractAction = 'pet' | 'boop' | 'poke' | 'chin' | 'wake' | 'wave';
+
+export interface CoworkPeerProfile {
+  nickname: string;
+  catBreed: string;
+  customSkin?: CatSkinConfig | null;
+  renderMode: CoworkRenderMode;
+  collarColor: CollarColorId;
+  headphoneMode: CoworkHeadphoneMode;
+  keyboardLayout: KeyboardLayoutId;
+  keyboardOrientation: KeyboardOrientation;
+  tailKeyMode: TailKeyMode;
+  tailKeyIds: string[];
+}
+
+export type CoworkInputEvent =
+  | { kind: 'keyDown'; vk: number; repeat?: boolean; masked?: boolean }
+  | { kind: 'keyUp'; vk: number; masked?: boolean }
+  | { kind: 'mouseDown'; button: string }
+  | { kind: 'mouseUp'; button: string }
+  | { kind: 'mouseWheel'; delta: number }
+  | { kind: 'mouseMove'; nx: number; ny: number }
+  | { kind: 'privacyTyping' };
+
+export interface CoworkBubbleEvent {
+  text: string;
+  emoji?: string;
+  ttlMs?: number;
+  source?: string;
+}
+
+export interface CoworkPomoEvent {
+  state: 'start' | 'break' | 'stop';
+  durationSec: number;
+  startedAt: number;
+}
+
+export interface CoworkPeerInfo {
+  peerId: string;
+  nickname: string;
+  profile: Partial<CoworkPeerProfile>;
+}
+
+export interface CoworkStatusSnapshot {
+  state: 'off' | 'connecting' | 'waiting' | 'connected' | 'error' | 'room_full';
+  mode: CoworkMode;
+  room: string;
+  peerConnected: boolean;
+  peerName: string;
+  detail: string;
+}
+
+export interface CoworkConnectionConfig {
+  enabled: boolean;
+  mode: CoworkMode;
+  relayUrl: string;
+  roomCode: string;
+  lanPort: number;
+  lanHostUrl: string;
+  nickname: string;
+  privacyMask: boolean;
+}
+
+export interface CoworkClientCallbacks {
+  onStatusChange: (status: CoworkStatusSnapshot) => void;
+  onPeerJoined: (peer: CoworkPeerInfo) => void;
+  onPeerLeft: (peerId: string) => void;
+  onPeerProfile: (profile: Partial<CoworkPeerProfile>, nickname?: string) => void;
+  onPeerInput: (ev: CoworkInputEvent) => void;
+  onPeerPrivacy: (active: boolean) => void;
+  onPeerInteract: (action: CoworkInteractAction) => void;
+  onPeerBubble: (bubble: CoworkBubbleEvent) => void;
+  onPeerPomo: (pomo: CoworkPomoEvent) => void;
+}
+
+/** Generates a fresh ephemeral per-session peer ID (never persisted for tracking). */
+export function createEphemeralPeerId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `p-${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  }
+  return `p-${Math.random().toString(36).slice(2, 14)}`;
+}
+
+/** High-entropy human-readable room code (~40 bits) used to derive both hashed room ID and E2EE key. */
+export function generateRoomCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const randBytes = new Uint8Array(8);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(randBytes);
+  } else {
+    for (let i = 0; i < randBytes.length; i++) {
+      randBytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let p1 = '';
+  let p2 = '';
+  for (let i = 0; i < 4; i++) {
+    p1 += chars[randBytes[i] % chars.length];
+    p2 += chars[randBytes[i + 4] % chars.length];
+  }
+  return `CAT-${p1}-${p2}`;
+}
+
+export function normalizeRoomCode(raw: string): string {
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 24);
+}
+
+// ---- Web Crypto AES-256-GCM End-to-End Encryption (Zero dependencies) ----
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+export interface RoomCryptoSession {
+  readonly wireRoomId: string;
+  readonly e2eeEnabled: boolean;
+  seal(payload: Record<string, unknown>): Promise<Record<string, unknown>>;
+  open(sealed: Record<string, unknown>): Promise<Record<string, unknown> | null>;
+}
+
+/**
+ * Derives an opaque one-way room routing hash and a 256-bit AES-GCM E2EE key locally
+ * from the shared room code so the relay server never sees the real room code, nickname,
+ * cat skin, keystrokes, or chat bubbles.
+ */
+export async function createRoomCryptoSession(
+  roomCode: string,
+  hashRoomId: boolean,
+): Promise<RoomCryptoSession> {
+  const subtle = typeof crypto !== 'undefined' ? crypto.subtle : undefined;
+  if (!subtle) {
+    return {
+      wireRoomId: roomCode,
+      e2eeEnabled: false,
+      async seal(payload) {
+        return payload;
+      },
+      async open(sealed) {
+        return sealed;
+      },
+    };
+  }
+
+  const secretMaterial = roomCode || 'LAN-DEFAULT';
+  let wireRoomId = roomCode;
+  if (hashRoomId) {
+    const hashBuf = await subtle.digest(
+      'SHA-256',
+      textEncoder.encode(`kurocat-room-id-v1:${secretMaterial}`),
+    );
+    wireRoomId = `r_${bytesToHex(new Uint8Array(hashBuf)).slice(0, 24)}`;
+  }
+
+  const keyMaterial = await subtle.importKey(
+    'raw',
+    textEncoder.encode(secretMaterial),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveKey'],
+  );
+  const aesKey = await subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      salt: textEncoder.encode('kurocat-cowork-e2ee-v1'),
+      iterations: 100_000,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt'],
+  );
+
+  return {
+    wireRoomId,
+    e2eeEnabled: true,
+    async seal(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const plaintext = textEncoder.encode(JSON.stringify(payload));
+      const cipherBuf = await subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, plaintext);
+      return {
+        type: 'sealed',
+        v: 1,
+        iv: bytesToBase64(iv),
+        ct: bytesToBase64(new Uint8Array(cipherBuf)),
+      };
+    },
+    async open(sealed: Record<string, unknown>): Promise<Record<string, unknown> | null> {
+      if (typeof sealed.iv !== 'string' || typeof sealed.ct !== 'string') return null;
+      try {
+        const iv = base64ToBytes(sealed.iv);
+        const ct = base64ToBytes(sealed.ct);
+        const plainBuf = await subtle.decrypt(
+          { name: 'AES-GCM', iv: iv as BufferSource },
+          aesKey,
+          ct as BufferSource,
+        );
+        const parsed = JSON.parse(textDecoder.decode(plainBuf));
+        return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+      } catch {
+        // Authentication tag mismatch / wrong key — drop silently
+        return null;
+      }
+    },
+  };
+}
+
+// Left-hand, right-hand, and center/tail VK pools for privacy-preserving typing animation
+const LEFT_HAND_VKS: readonly number[] = [
+  0x51, 0x57, 0x45, 0x52, 0x54, // Q W E R T
+  0x41, 0x53, 0x44, 0x46, 0x47, // A S D F G
+  0x5a, 0x58, 0x43, 0x56, 0x42, // Z X C V B
+];
+const RIGHT_HAND_VKS: readonly number[] = [
+  0x59, 0x55, 0x49, 0x4f, 0x50, // Y U I O P
+  0x48, 0x4a, 0x4b, 0x4c, // H J K L
+  0x4e, 0x4d, 0xbc, 0xbe, // N M , .
+];
+const LEFT_HAND_SET = new Set<number>([
+  ...LEFT_HAND_VKS,
+  0x31, 0x32, 0x33, 0x34, 0x35, // 1-5
+  0x09, 0x14, 0xa0, 0x10, 0xa2, 0x11, 0x1b, 0xc0,
+]);
+const TAIL_SAFE_VKS = new Set<number>([0x20, 0x0d, 0x08, 0x1b, 0x25, 0x26, 0x27, 0x28]);
+
+/**
+ * Masks real keystrokes into hand-zone-matched safe virtual keys so the remote peer sees authentic
+ * typing rhythm, left/right paw alternation, and tail pats without ever leaking typed text.
+ */
+export class PrivacyInputSanitizer {
+  private readonly activeKeyMap = new Map<number, number>();
+  private lastMouseSentAt = 0;
+
+  public reset(): void {
+    this.activeKeyMap.clear();
+    this.lastMouseSentAt = 0;
+  }
+
+  public sanitize(
+    ev: {
+      kind: string;
+      vk?: number;
+      repeat?: boolean;
+      button?: string;
+      delta?: number;
+      nx?: number;
+      ny?: number;
+    },
+    maskKeys: boolean,
+  ): CoworkInputEvent | null {
+    switch (ev.kind) {
+      case 'keyDown': {
+        const vk = typeof ev.vk === 'number' ? ev.vk : 0x41;
+        if (!maskKeys) {
+          return { kind: 'keyDown', vk, repeat: Boolean(ev.repeat), masked: false };
+        }
+        let mapped = this.activeKeyMap.get(vk);
+        if (mapped === undefined || !ev.repeat) {
+          if (TAIL_SAFE_VKS.has(vk)) {
+            mapped = vk;
+          } else if (LEFT_HAND_SET.has(vk)) {
+            mapped = LEFT_HAND_VKS[Math.floor(Math.random() * LEFT_HAND_VKS.length)];
+          } else {
+            mapped = RIGHT_HAND_VKS[Math.floor(Math.random() * RIGHT_HAND_VKS.length)];
+          }
+          this.activeKeyMap.set(vk, mapped);
+        }
+        return { kind: 'keyDown', vk: mapped, repeat: Boolean(ev.repeat), masked: true };
+      }
+      case 'keyUp': {
+        const vk = typeof ev.vk === 'number' ? ev.vk : 0x41;
+        if (!maskKeys) {
+          return { kind: 'keyUp', vk, masked: false };
+        }
+        const mapped = this.activeKeyMap.get(vk);
+        this.activeKeyMap.delete(vk);
+        if (mapped === undefined) {
+          return null;
+        }
+        return { kind: 'keyUp', vk: mapped, masked: true };
+      }
+      case 'mouseMove': {
+        const now = performance.now();
+        if (now - this.lastMouseSentAt < 55) return null;
+        this.lastMouseSentAt = now;
+        const nx = Math.round(Math.max(0, Math.min(1, Number(ev.nx ?? 0.5))) * 100) / 100;
+        const ny = Math.round(Math.max(0, Math.min(1, Number(ev.ny ?? 0.5))) * 100) / 100;
+        return { kind: 'mouseMove', nx, ny };
+      }
+      case 'mouseDown':
+        return { kind: 'mouseDown', button: String(ev.button || 'left') };
+      case 'mouseUp':
+        return { kind: 'mouseUp', button: String(ev.button || 'left') };
+      case 'mouseWheel':
+        return { kind: 'mouseWheel', delta: Number(ev.delta || 0) };
+      case 'privacyTyping':
+        return { kind: 'privacyTyping' };
+      default:
+        return null;
+    }
+  }
+}
+
+function buildSocketUrl(baseUrl: string, wireRoomId: string): string | null {
+  const trimmed = baseUrl.trim();
+  if (!trimmed) return null;
+  let normalized = trimmed;
+  if (!/^wss?:\/\//i.test(normalized)) {
+    if (/^https?:\/\//i.test(normalized)) {
+      normalized = normalized.replace(/^http/i, 'ws');
+    } else {
+      normalized = `ws://${normalized}`;
+    }
+  }
+  try {
+    const parsed = new URL(normalized);
+    if (wireRoomId) {
+      parsed.searchParams.set('room', wireRoomId);
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export class CoWorkClient {
+  private readonly callbacks: CoworkClientCallbacks;
+  private peerId = createEphemeralPeerId();
+  private readonly sanitizer = new PrivacyInputSanitizer();
+  private ws: WebSocket | null = null;
+  private cryptoSession: RoomCryptoSession | null = null;
+  private connectGen = 0;
+  private config: CoworkConnectionConfig | null = null;
+  private localProfile: CoworkPeerProfile | null = null;
+  private activeBaseUrl = '';
+  private activeRoom = '';
+  private reconnectTimer: number | null = null;
+  private heartbeatTimer: number | null = null;
+  private reconnectAttempts = 0;
+  private disposed = false;
+  private peerConnected = false;
+  private peerName = '';
+  private lastStatusKey = '';
+  private status: CoworkStatusSnapshot = {
+    state: 'off',
+    mode: 'relay',
+    room: '',
+    peerConnected: false,
+    peerName: '',
+    detail: '',
+  };
+
+  constructor(callbacks: CoworkClientCallbacks) {
+    this.callbacks = callbacks;
+  }
+
+  public getStatus(): CoworkStatusSnapshot {
+    return { ...this.status };
+  }
+
+  public isPeerConnected(): boolean {
+    return this.peerConnected;
+  }
+
+  public updateProfile(profile: CoworkPeerProfile): void {
+    this.localProfile = profile;
+    if (this.peerConnected && this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.sendEncrypted({
+        type: 'profile',
+        nickname: profile.nickname,
+        profile,
+      });
+    }
+  }
+
+  public configure(next: CoworkConnectionConfig, profile: CoworkPeerProfile): void {
+    this.localProfile = profile;
+    const prev = this.config;
+    this.config = { ...next };
+
+    if (!next.enabled) {
+      this.disconnect('off', '');
+      return;
+    }
+
+    const { baseUrl, room, error } = this.resolveEndpoint(next);
+    if (error || !baseUrl) {
+      this.disconnect('error', error || 'Invalid server address');
+      return;
+    }
+
+    const endpointChanged =
+      !prev ||
+      !prev.enabled ||
+      baseUrl !== this.activeBaseUrl ||
+      room !== this.activeRoom ||
+      prev.mode !== next.mode;
+
+    if (endpointChanged || !this.ws || this.ws.readyState === WebSocket.CLOSED) {
+      this.activeBaseUrl = baseUrl;
+      this.activeRoom = room;
+      this.reconnectAttempts = 0;
+      void this.connectNow();
+    } else if (prev.nickname !== next.nickname) {
+      this.updateProfile(profile);
+    }
+  }
+
+  public reconnectNow(): void {
+    if (!this.config || !this.config.enabled) return;
+    const { baseUrl, room, error } = this.resolveEndpoint(this.config);
+    if (error || !baseUrl) {
+      this.disconnect('error', error || 'Invalid server address');
+      return;
+    }
+    this.activeBaseUrl = baseUrl;
+    this.activeRoom = room;
+    this.reconnectAttempts = 0;
+    void this.connectNow();
+  }
+
+  public sendLocalInput(ev: {
+    kind: string;
+    vk?: number;
+    repeat?: boolean;
+    button?: string;
+    delta?: number;
+    nx?: number;
+    ny?: number;
+  }): void {
+    if (!this.peerConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    const mask = this.config ? this.config.privacyMask !== false : true;
+    const sanitized = this.sanitizer.sanitize(ev, mask);
+    if (!sanitized) return;
+    this.sendEncrypted({ type: 'input', ev: sanitized });
+  }
+
+  public sendPrivacy(active: boolean): void {
+    if (!this.peerConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.sendEncrypted({ type: 'privacy', active: Boolean(active) });
+  }
+
+  public sendInteract(action: CoworkInteractAction): void {
+    if (!this.peerConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.sendEncrypted({ type: 'interact', action });
+  }
+
+  public sendBubble(bubble: CoworkBubbleEvent): void {
+    if (!this.peerConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    const text = bubble.text.trim().slice(0, 80);
+    if (!text) return;
+    this.sendEncrypted({
+      type: 'bubble',
+      text,
+      emoji: bubble.emoji || '',
+      ttlMs: bubble.ttlMs ?? 5500,
+      source: bubble.source || '',
+    });
+  }
+
+  public sendPomo(pomo: CoworkPomoEvent): void {
+    if (!this.peerConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.sendEncrypted({
+      type: 'pomo',
+      state: pomo.state,
+      durationSec: pomo.durationSec,
+      startedAt: pomo.startedAt,
+    });
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    this.disconnect('off', '');
+  }
+
+  private resolveEndpoint(cfg: CoworkConnectionConfig): {
+    baseUrl: string | null;
+    room: string;
+    error?: string;
+  } {
+    const room = normalizeRoomCode(cfg.roomCode);
+    if (cfg.mode === 'relay') {
+      if (!room) {
+        return { baseUrl: null, room: '', error: 'room_required' };
+      }
+      const checked = buildSocketUrl(cfg.relayUrl, '');
+      if (!checked) return { baseUrl: null, room, error: 'invalid_url' };
+      return { baseUrl: cfg.relayUrl.trim(), room };
+    }
+    if (cfg.mode === 'lan_host') {
+      const port = cfg.lanPort >= 1024 ? cfg.lanPort : 27422;
+      const effRoom = room || 'LAN';
+      return { baseUrl: `ws://127.0.0.1:${port}`, room: effRoom };
+    }
+    const effRoom = room || 'LAN';
+    const checked = buildSocketUrl(cfg.lanHostUrl, '');
+    if (!checked) return { baseUrl: null, room: effRoom, error: 'host_url_required' };
+    return { baseUrl: cfg.lanHostUrl.trim(), room: effRoom };
+  }
+
+  private clearTimers(): void {
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.heartbeatTimer !== null) {
+      window.clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
+  private closeSocketOnly(): void {
+    if (this.ws) {
+      const old = this.ws;
+      this.ws = null;
+      old.onopen = null;
+      old.onmessage = null;
+      old.onerror = null;
+      old.onclose = null;
+      try {
+        old.close();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private disconnect(state: CoworkStatusSnapshot['state'], detail: string): void {
+    this.connectGen += 1;
+    this.clearTimers();
+    this.closeSocketOnly();
+    this.cryptoSession = null;
+    this.sanitizer.reset();
+    if (this.peerConnected) {
+      this.peerConnected = false;
+      this.peerName = '';
+      this.callbacks.onPeerLeft('peer');
+    }
+    this.emitStatus({
+      state,
+      mode: this.config?.mode ?? 'relay',
+      room: this.activeRoom || normalizeRoomCode(this.config?.roomCode ?? ''),
+      peerConnected: false,
+      peerName: '',
+      detail,
+    });
+  }
+
+  private async connectNow(): Promise<void> {
+    if (this.disposed || !this.config?.enabled || !this.activeBaseUrl) return;
+    const myGen = ++this.connectGen;
+    this.clearTimers();
+    this.closeSocketOnly();
+    this.sanitizer.reset();
+    this.peerId = createEphemeralPeerId();
+
+    this.emitStatus({
+      state: 'connecting',
+      mode: this.config.mode,
+      room: this.activeRoom,
+      peerConnected: false,
+      peerName: '',
+      detail: '',
+    });
+
+    // Derive hashed room ID (for public relay) + 256-bit AES-GCM E2EE key locally
+    const hashRoomId = this.config.mode === 'relay';
+    const session = await createRoomCryptoSession(this.activeRoom, hashRoomId);
+    if (this.disposed || myGen !== this.connectGen || !this.config?.enabled) return;
+    this.cryptoSession = session;
+
+    const fullUrl = buildSocketUrl(this.activeBaseUrl, session.wireRoomId);
+    if (!fullUrl) {
+      this.emitStatus({
+        state: 'error',
+        mode: this.config.mode,
+        room: this.activeRoom,
+        peerConnected: false,
+        peerName: '',
+        detail: 'invalid_url',
+      });
+      return;
+    }
+
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(fullUrl);
+    } catch {
+      this.emitStatus({
+        state: 'error',
+        mode: this.config.mode,
+        room: this.activeRoom,
+        peerConnected: false,
+        peerName: '',
+        detail: 'connect_failed',
+      });
+      this.scheduleReconnect();
+      return;
+    }
+
+    this.ws = ws;
+
+    ws.onopen = () => {
+      if (this.ws !== ws) return;
+      this.reconnectAttempts = 0;
+      // Zero-knowledge join: send ONLY hashed room ID + ephemeral session ID (no nickname/skin in plaintext!)
+      this.sendRaw({
+        type: 'join',
+        room: session.wireRoomId,
+        peerId: this.peerId,
+      });
+      this.heartbeatTimer = window.setInterval(() => {
+        if (this.ws === ws && ws.readyState === WebSocket.OPEN) {
+          this.sendRaw({ type: 'ping', ts: Date.now() });
+        }
+      }, 20_000);
+    };
+
+    ws.onmessage = (event) => {
+      if (this.ws !== ws || typeof event.data !== 'string') return;
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      void this.handleMessage(msg, ws);
+    };
+
+    ws.onerror = () => {
+      // Handled cleanly in onclose
+    };
+
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      this.clearTimers();
+      if (this.peerConnected) {
+        this.peerConnected = false;
+        this.peerName = '';
+        this.callbacks.onPeerLeft('peer');
+      }
+      if (!this.disposed && this.config?.enabled) {
+        if (this.status.state !== 'room_full') {
+          this.emitStatus({
+            state: 'error',
+            mode: this.config.mode,
+            room: this.activeRoom,
+            peerConnected: false,
+            peerName: '',
+            detail: 'reconnecting',
+          });
+          this.scheduleReconnect();
+        }
+      }
+    };
+  }
+
+  private scheduleReconnect(): void {
+    if (this.disposed || !this.config?.enabled) return;
+    if (this.reconnectTimer !== null) return;
+    this.reconnectAttempts += 1;
+    const delayMs = Math.min(5000, 1200 + this.reconnectAttempts * 900);
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      void this.connectNow();
+    }, delayMs);
+  }
+
+  private sendLocalProfileEncrypted(): void {
+    const profile = this.localProfile ?? {
+      nickname: this.config?.nickname || '',
+      catBreed: 'black',
+      renderMode: '3d',
+      collarColor: 'none',
+      headphoneMode: 'off',
+      keyboardLayout: '65',
+      keyboardOrientation: 'cat',
+      tailKeyMode: 'smart',
+      tailKeyIds: [],
+    };
+    this.sendEncrypted({
+      type: 'profile',
+      nickname: profile.nickname,
+      profile,
+    });
+  }
+
+  private async handleMessage(msg: Record<string, unknown>, originWs: WebSocket): Promise<void> {
+    if (this.ws !== originWs) return;
+    const kind = String(msg.type || '');
+    const mode = this.config?.mode ?? 'relay';
+
+    switch (kind) {
+      case 'welcome': {
+        const peers = Array.isArray(msg.peers) ? (msg.peers as CoworkPeerInfo[]) : [];
+        if (peers.length > 0) {
+          const peer = peers[0];
+          this.peerConnected = true;
+          this.peerName = peer.nickname || peer.profile?.nickname || '';
+          this.callbacks.onPeerJoined(peer);
+          // Exchange full profile & nickname inside an E2EE sealed packet
+          this.sendLocalProfileEncrypted();
+          this.emitStatus({
+            state: 'connected',
+            mode,
+            room: this.activeRoom,
+            peerConnected: true,
+            peerName: this.peerName,
+            detail: this.cryptoSession?.e2eeEnabled ? 'e2ee' : '',
+          });
+        } else {
+          this.peerConnected = false;
+          this.peerName = '';
+          this.emitStatus({
+            state: 'waiting',
+            mode,
+            room: this.activeRoom,
+            peerConnected: false,
+            peerName: '',
+            detail: this.cryptoSession?.e2eeEnabled ? 'e2ee' : '',
+          });
+        }
+        break;
+      }
+
+      case 'peer_joined': {
+        const peer = msg.peer as CoworkPeerInfo | undefined;
+        if (!peer) return;
+        this.peerConnected = true;
+        this.peerName = peer.nickname || peer.profile?.nickname || '';
+        this.callbacks.onPeerJoined(peer);
+        // Send our encrypted profile immediately so the newly joined peer gets our skin & nickname
+        this.sendLocalProfileEncrypted();
+        this.emitStatus({
+          state: 'connected',
+          mode,
+          room: this.activeRoom,
+          peerConnected: true,
+          peerName: this.peerName,
+          detail: this.cryptoSession?.e2eeEnabled ? 'e2ee' : '',
+        });
+        break;
+      }
+
+      case 'peer_left': {
+        const leftId = String(msg.peerId || 'peer');
+        this.peerConnected = false;
+        this.peerName = '';
+        this.callbacks.onPeerLeft(leftId);
+        this.emitStatus({
+          state: 'waiting',
+          mode,
+          room: this.activeRoom,
+          peerConnected: false,
+          peerName: '',
+          detail: this.cryptoSession?.e2eeEnabled ? 'e2ee' : '',
+        });
+        break;
+      }
+
+      case 'room_full': {
+        this.emitStatus({
+          state: 'room_full',
+          mode,
+          room: this.activeRoom,
+          peerConnected: false,
+          peerName: '',
+          detail: 'room_full',
+        });
+        this.closeSocketOnly();
+        break;
+      }
+
+      case 'error': {
+        this.emitStatus({
+          state: 'error',
+          mode,
+          room: this.activeRoom,
+          peerConnected: false,
+          peerName: '',
+          detail: String(msg.code || msg.message || 'error'),
+        });
+        break;
+      }
+
+      case 'relay': {
+        const rawPayload = msg.payload as Record<string, unknown> | undefined;
+        if (!rawPayload || typeof rawPayload !== 'object') return;
+        let payload: Record<string, unknown> | null = rawPayload;
+        if (rawPayload.type === 'sealed') {
+          if (!this.cryptoSession) return;
+          payload = await this.cryptoSession.open(rawPayload);
+          if (!payload || this.ws !== originWs) return;
+        }
+        this.handleDecryptedPayload(payload);
+        break;
+      }
+    }
+  }
+
+  private handleDecryptedPayload(payload: Record<string, unknown>): void {
+    const pType = String(payload.type || '');
+    if (pType === 'profile') {
+      const prof = (payload.profile as Partial<CoworkPeerProfile>) || {};
+      const nick =
+        typeof payload.nickname === 'string'
+          ? payload.nickname
+          : typeof prof.nickname === 'string'
+            ? prof.nickname
+            : undefined;
+      if (nick !== undefined && nick !== this.peerName) {
+        this.peerName = nick;
+        this.emitStatus({
+          ...this.status,
+          peerName: this.peerName,
+        });
+      }
+      this.callbacks.onPeerProfile(prof, nick);
+    } else if (pType === 'input' && payload.ev && typeof payload.ev === 'object') {
+      this.callbacks.onPeerInput(payload.ev as CoworkInputEvent);
+    } else if (pType === 'privacy') {
+      this.callbacks.onPeerPrivacy(Boolean(payload.active));
+    } else if (pType === 'interact' && typeof payload.action === 'string') {
+      this.callbacks.onPeerInteract(payload.action as CoworkInteractAction);
+    } else if (pType === 'bubble' && typeof payload.text === 'string') {
+      this.callbacks.onPeerBubble({
+        text: payload.text,
+        emoji: typeof payload.emoji === 'string' ? payload.emoji : undefined,
+        ttlMs: typeof payload.ttlMs === 'number' ? payload.ttlMs : undefined,
+        source: typeof payload.source === 'string' ? payload.source : undefined,
+      });
+    } else if (pType === 'pomo' && typeof payload.state === 'string') {
+      this.callbacks.onPeerPomo({
+        state: payload.state as CoworkPomoEvent['state'],
+        durationSec: Number(payload.durationSec || 0),
+        startedAt: Number(payload.startedAt || Date.now()),
+      });
+    }
+  }
+
+  private sendEncrypted(payload: Record<string, unknown>): void {
+    const ws = this.ws;
+    const session = this.cryptoSession;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (!session || !session.e2eeEnabled) {
+      this.sendRaw(payload);
+      return;
+    }
+    void session
+      .seal(payload)
+      .then((sealed) => {
+        if (this.ws === ws && ws.readyState === WebSocket.OPEN) {
+          this.sendRaw(sealed);
+        }
+      })
+      .catch(() => {});
+  }
+
+  private sendRaw(obj: Record<string, unknown>): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    try {
+      this.ws.send(JSON.stringify(obj));
+    } catch {
+      // ignore transient write failure
+    }
+  }
+
+  private emitStatus(next: CoworkStatusSnapshot): void {
+    this.status = next;
+    const key = JSON.stringify(next);
+    if (key === this.lastStatusKey) return;
+    this.lastStatusKey = key;
+    this.callbacks.onStatusChange(next);
+  }
+}

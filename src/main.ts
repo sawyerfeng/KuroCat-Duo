@@ -21,6 +21,18 @@ import {
 } from './keyboardLayout';
 import type { CollarColorId, KuroCatEngine3D } from './catEngine3d';
 import {
+  CoWorkClient,
+  generateRoomCode,
+  normalizeRoomCode,
+  type CoworkInteractAction,
+  type CoworkLayout,
+  type CoworkMode,
+  type CoworkPeerProfile,
+  type CoworkPomoEvent,
+  type CoworkStatusSnapshot,
+} from './coworkClient';
+import { CoWorkDeskController } from './coworkDesk';
+import {
   applyDomTranslations,
   isMacPlatform,
   isWindowsPlatform,
@@ -63,6 +75,16 @@ interface AppSettings {
   headphoneMode?: HeadphoneMode;
   fpsCap?: number;
   language?: string;
+  coworkEnabled?: boolean;
+  coworkMode?: CoworkMode;
+  coworkRelayUrl?: string;
+  coworkRoomCode?: string;
+  coworkLanPort?: number;
+  coworkLanHostUrl?: string;
+  coworkNickname?: string;
+  coworkPrivacyMask?: boolean;
+  coworkSyncAi?: boolean;
+  coworkLayout?: CoworkLayout;
 }
 
 type InputEvent =
@@ -168,6 +190,16 @@ let settings: AppSettings = {
   headphoneMode: 'off',
   fpsCap: 0,
   language: 'auto',
+  coworkEnabled: false,
+  coworkMode: 'relay',
+  coworkRelayUrl: 'ws://127.0.0.1:27423',
+  coworkRoomCode: '',
+  coworkLanPort: 27422,
+  coworkLanHostUrl: '',
+  coworkNickname: '',
+  coworkPrivacyMask: true,
+  coworkSyncAi: true,
+  coworkLayout: 'shared',
 };
 
 let catList: CatSkinConfig[] = [...DEFAULT_BUILTIN_CATS];
@@ -223,7 +255,219 @@ const agentCompanion = new AgentCompanionController({
   allowSound: () => settings.soundEnabled !== false,
 });
 
-window.addEventListener('resize', () => engine3d?.resize());
+const deskStageEl = document.getElementById('desk-stage') as HTMLDivElement;
+const peerSlotEl = document.getElementById('peer-pet-slot') as HTMLDivElement;
+const peerCanvas2d = document.getElementById('peer-canvas') as HTMLCanvasElement;
+const peerCanvas3dEl = document.getElementById('peer-canvas-3d') as HTMLCanvasElement;
+const peerBubbleEl = document.getElementById('peer-bubble') as HTMLDivElement;
+const peerWaitingEl = document.getElementById('peer-waiting') as HTMLDivElement;
+const peerWaitingTitleEl = document.getElementById('peer-waiting-title') as HTMLDivElement;
+const peerWaitingSubEl = document.getElementById('peer-waiting-sub') as HTMLDivElement;
+const localNameplateEl = document.getElementById('local-nameplate') as HTMLDivElement;
+const peerNameplateEl = document.getElementById('peer-nameplate') as HTMLDivElement;
+const pomoPillEl = document.getElementById('cowork-pomo-pill') as HTMLDivElement;
+const pomoTextEl = document.getElementById('cowork-pomo-text') as HTMLSpanElement;
+const pomoStopBtnEl = document.getElementById('btn-cowork-pomo-stop') as HTMLButtonElement;
+
+function buildLocalCoworkProfile(): CoworkPeerProfile {
+  const activeCat = catList.find((c) => c.id === settings.catBreed) ?? catList[0];
+  const isCustom = Boolean(activeCat && activeCat.builtin === false);
+  return {
+    nickname: (settings.coworkNickname || '').trim(),
+    catBreed: settings.catBreed || 'black',
+    customSkin: isCustom ? activeCat : null,
+    renderMode: settings.renderMode === '2d' ? '2d' : '3d',
+    collarColor:
+      settings.collarColor === 'red' ||
+      settings.collarColor === 'blue' ||
+      settings.collarColor === 'pink' ||
+      settings.collarColor === 'green'
+        ? settings.collarColor
+        : 'none',
+    headphoneMode:
+      settings.headphoneMode === 'auto' || settings.headphoneMode === 'on'
+        ? settings.headphoneMode
+        : 'off',
+    keyboardLayout: settings.keyboardLayout === '108' ? '108' : '65',
+    keyboardOrientation: settings.keyboardOrientation === 'viewer' ? 'viewer' : 'cat',
+    tailKeyMode:
+      settings.tailKeyMode === 'custom' ||
+      settings.tailKeyMode === 'edge' ||
+      settings.tailKeyMode === 'off'
+        ? settings.tailKeyMode
+        : 'smart',
+    tailKeyIds: Array.isArray(settings.tailKeyIds) ? settings.tailKeyIds : [...DEFAULT_TAIL_KEY_IDS],
+  };
+}
+
+function applyLocalHeadphonesOnly(): void {
+  const wear = shouldWearHeadphonesNow();
+  engine.setHeadphones(wear);
+  engine3d?.setHeadphones(wear);
+}
+
+const coworkDesk = new CoWorkDeskController(
+  {
+    deskStageEl,
+    peerSlotEl,
+    peerCanvas2d,
+    peerCanvas3d: peerCanvas3dEl,
+    peerBubbleEl,
+    peerWaitingEl,
+    peerWaitingTitleEl,
+    peerWaitingSubEl,
+    localNameplateEl,
+    peerNameplateEl,
+    pomoPillEl,
+    pomoTextEl,
+    pomoStopBtnEl,
+  },
+  {
+    getBuiltinCats: () => catList,
+    onInteractPeer: (action) => coworkClient.sendInteract(action),
+    onPeerSharedKey: (vk, down) => {
+      if (active3d && engine3d) engine3d.pressSharedKeyOnly(vk, down);
+      else engine.pressSharedKeyOnly(vk, down);
+    },
+    onStopPomoRequested: () => {
+      const stopEv: CoworkPomoEvent = { state: 'stop', durationSec: 0, startedAt: Date.now() };
+      coworkDesk.applyPomoEvent(stopEv);
+      coworkClient.sendPomo(stopEv);
+    },
+    onPomoFocusChanged: () => applyLocalHeadphonesOnly(),
+    onPomoCompleted: (wasBreak) => {
+      const msg = t(wasBreak ? 'cowork.pomo_break_done' : 'cowork.pomo_focus_done');
+      agentCompanion.handleEvent({ kind: 'bubble', text: msg, ttlMs: 5500 });
+      if (active3d && engine3d) engine3d.triggerHappyDemo(2.4);
+      else engine.triggerHappyDemo(2400);
+    },
+  },
+);
+
+function isDualStageActive(): boolean {
+  return Boolean(settings.coworkEnabled && coworkClient.isPeerConnected());
+}
+
+function syncCoworkStageVisuals(): void {
+  const dualActive = isDualStageActive();
+  const coworkLayout: CoworkLayout = settings.coworkLayout === 'dual' ? 'dual' : 'shared';
+  const localSharedPose = dualActive && coworkLayout === 'shared' ? 'left' : 'solo';
+  const kbLayout: KeyboardLayoutId = settings.keyboardLayout === '108' ? '108' : '65';
+  const kbOrient: KeyboardOrientation = settings.keyboardOrientation === 'viewer' ? 'viewer' : 'cat';
+  const fpsCapNum = settings.fpsCap === 30 ? 30 : 0;
+  const cssOpacity = isWin7Ulw ? '1' : normalizeOpacity(settings.opacity).toFixed(3);
+
+  engine.setContainerSized(dualActive);
+  engine.setCoWorkSharedPose(localSharedPose);
+  engine3d?.setCoWorkSharedPose(localSharedPose);
+  coworkDesk.setLocalAppearanceParams({
+    scale: settings.scale,
+    fpsCap: fpsCapNum,
+    cssOpacity,
+    nickname: settings.coworkNickname || '',
+    coworkLayout,
+    keyboardLayout: kbLayout,
+    keyboardOrientation: kbOrient,
+  });
+  coworkDesk.setEnabled(dualActive);
+
+  requestAnimationFrame(() => {
+    engine.resize();
+    engine3d?.resize();
+    coworkDesk.resize();
+  });
+}
+
+const coworkClient = new CoWorkClient({
+  onStatusChange: (status: CoworkStatusSnapshot) => {
+    coworkDesk.onConnectionStatus(status);
+    void invoke('cowork_report_status', { status }).catch(() => {});
+  },
+  onPeerJoined: (peer) => {
+    syncCoworkStageVisuals();
+    coworkDesk.onPeerJoined(peer);
+    if (privacyActive) {
+      coworkClient.sendPrivacy(true);
+    }
+  },
+  onPeerLeft: () => {
+    coworkDesk.onPeerLeft();
+    syncCoworkStageVisuals();
+  },
+  onPeerProfile: (profile, nickname) => {
+    coworkDesk.applyPeerProfile(profile, nickname);
+  },
+  onPeerInput: (ev) => {
+    coworkDesk.handlePeerInput(ev);
+  },
+  onPeerPrivacy: (active) => {
+    coworkDesk.handlePeerPrivacy(active);
+  },
+  onPeerInteract: (action: CoworkInteractAction) => {
+    const peerName = coworkDesk.getPeerDisplayName();
+    const target = active3d && engine3d ? engine3d : engine;
+    if (action === 'pet' || action === 'wave') {
+      target.triggerHappyDemo?.(active3d ? 1.5 : 1500);
+      if (settings.soundEnabled) {
+        catAudio.setPurrIntensity(0.7, 'normal');
+        window.setTimeout(() => catAudio.setPurrIntensity(0), 1100);
+      }
+      agentCompanion.handleEvent({
+        kind: 'bubble',
+        text: t('cowork.interact_pet_bubble', { name: peerName }),
+        ttlMs: 3200,
+      });
+    } else if (action === 'boop') {
+      target.triggerCuriousDemo?.(active3d ? 1.4 : 1400);
+      if (settings.soundEnabled) catAudio.playBoopSneeze();
+      agentCompanion.handleEvent({
+        kind: 'bubble',
+        text: t('cowork.interact_boop_bubble', { name: peerName }),
+        ttlMs: 3200,
+      });
+    } else if (action === 'poke') {
+      target.triggerTailPatDemo?.();
+      if (settings.soundEnabled) catAudio.playTailFlick(false);
+      agentCompanion.handleEvent({
+        kind: 'bubble',
+        text: t('cowork.interact_poke_bubble', { name: peerName }),
+        ttlMs: 3200,
+      });
+    } else if (action === 'chin') {
+      target.triggerHappyDemo?.(active3d ? 1.6 : 1600);
+      if (settings.soundEnabled) {
+        catAudio.setPurrIntensity(0.75, 'chin');
+        window.setTimeout(() => catAudio.setPurrIntensity(0), 1200);
+      }
+      agentCompanion.handleEvent({
+        kind: 'bubble',
+        text: t('cowork.interact_chin_bubble', { name: peerName }),
+        ttlMs: 3200,
+      });
+    } else if (action === 'wake') {
+      target.triggerWakeDemo?.();
+      target.triggerCrossDemo?.();
+      if (settings.soundEnabled) catAudio.playAgentNotice('waiting');
+      agentCompanion.handleEvent({
+        kind: 'bubble',
+        text: t('cowork.interact_wake_bubble', { name: peerName }),
+        ttlMs: 3600,
+      });
+    }
+  },
+  onPeerBubble: (bubble) => {
+    coworkDesk.showPeerBubble(bubble);
+  },
+  onPeerPomo: (pomo) => {
+    coworkDesk.applyPomoEvent(pomo);
+  },
+});
+
+window.addEventListener('resize', () => {
+  engine.resize();
+  engine3d?.resize();
+  coworkDesk.resize();
+});
 
 function bindCanvas3dListeners(el: HTMLCanvasElement): void {
   if (canvas3dMouseDownListener) {
@@ -316,6 +560,7 @@ function schedule3dDisposeIf2D(): void {
 
 function shouldWearHeadphonesNow(): boolean {
   if (settings.catBreed === 'dafeiyu') return false;
+  if (coworkDesk.isPomoFocusing()) return true;
   const hm: HeadphoneMode =
     settings.headphoneMode === 'auto' || settings.headphoneMode === 'on'
       ? settings.headphoneMode
@@ -364,6 +609,8 @@ function syncEngine3DState(): void {
   engine3d.setHeadphones(shouldWearHeadphonesNow());
   engine3d.setGameActive(gameActive);
   engine3d.setKeyboardConfig(kbLayout, kbOrient);
+  const coworkLayout: CoworkLayout = settings.coworkLayout === 'dual' ? 'dual' : 'shared';
+  engine3d.setCoWorkSharedPose(isDualStageActive() && coworkLayout === 'shared' ? 'left' : 'solo');
   engine3d.setTailKeyConfig(tailMode, tailIds);
   engine3d.setPrivacyMode(privacyActive);
   engine3d.setFpsCap(settings.fpsCap === 30 ? 30 : 0);
@@ -638,6 +885,7 @@ function syncMenuUI(): void {
   }
 
   const fpsCapNum = settings.fpsCap === 30 ? 30 : 0;
+  const coworkOn = Boolean(settings.coworkEnabled);
   engine.showKeyBubbles = settings.showKeyBubbles;
   engine.setCatAppearance(activeCat?.id || 'black', activeCat);
   engine.setHeadphones(shouldWearHeadphonesNow());
@@ -651,6 +899,35 @@ function syncMenuUI(): void {
   catAudio.setEnabled(settings.soundEnabled);
   catAudio.setTypingSoundEnabled(Boolean(settings.typingSoundEnabled));
   activateRenderEngine();
+
+  const localProfile = buildLocalCoworkProfile();
+  const mode: CoworkMode =
+    settings.coworkMode === 'lan_host' || settings.coworkMode === 'lan_join'
+      ? settings.coworkMode
+      : 'relay';
+  let roomCode = normalizeRoomCode(settings.coworkRoomCode || '');
+  if (coworkOn && mode === 'relay' && !roomCode) {
+    roomCode = generateRoomCode();
+    settings.coworkRoomCode = roomCode;
+    void invoke<AppSettings>('update_settings', { patch: settings }).catch(() => {});
+  }
+  coworkClient.configure(
+    {
+      enabled: coworkOn,
+      mode,
+      relayUrl: settings.coworkRelayUrl || 'ws://127.0.0.1:27423',
+      roomCode,
+      lanPort: settings.coworkLanPort || 27422,
+      lanHostUrl: settings.coworkLanHostUrl || '',
+      nickname: settings.coworkNickname || '',
+      privacyMask: settings.coworkPrivacyMask !== false,
+    },
+    localProfile,
+  );
+  if (coworkOn) {
+    coworkClient.updateProfile(localProfile);
+  }
+  syncCoworkStageVisuals();
   if (tailPickerOpen) syncTailPickerSelection();
 }
 
@@ -1362,6 +1639,9 @@ async function bootstrap(): Promise<void> {
 
   await listen<InputEvent>('kuro-input', (ev) => {
     const p = ev.payload;
+    if (settings.coworkEnabled && !tailPickerOpen) {
+      coworkClient.sendLocalInput(p);
+    }
     switch (p.kind) {
       case 'keyDown':
         agentCompanion.notifyRealUserInput();
@@ -1438,10 +1718,88 @@ async function bootstrap(): Promise<void> {
     engine.setPrivacyMode(privacyActive);
     engine3d?.setPrivacyMode(privacyActive);
     agentCompanion.setPrivacyMode(privacyActive);
+    if (settings.coworkEnabled) {
+      coworkClient.sendPrivacy(privacyActive);
+    }
   });
 
   await listen<AgentCompanionEvent>('kuro-agent-event', (ev) => {
     agentCompanion.handleEvent(ev.payload);
+    if (
+      settings.coworkEnabled &&
+      settings.coworkSyncAi !== false &&
+      typeof ev.payload.text === 'string' &&
+      ev.payload.text.trim()
+    ) {
+      coworkClient.sendBubble({
+        text: ev.payload.text.trim(),
+        source: ev.payload.source || 'AI',
+        ttlMs: ev.payload.ttlMs ?? 5500,
+      });
+    }
+  });
+
+  await listen<{
+    type?: string;
+    text?: string;
+    emoji?: string;
+    action?: CoworkInteractAction;
+    durationSec?: number;
+  }>('kuro-cowork-action', (ev) => {
+    const act = ev.payload;
+    if (!act || !act.type) return;
+    switch (act.type) {
+      case 'reconnect':
+        coworkClient.reconnectNow();
+        break;
+      case 'send_bubble': {
+        const text = (act.text || '').trim();
+        if (!text) break;
+        coworkClient.sendBubble({ text, emoji: act.emoji || '', ttlMs: 5500 });
+        agentCompanion.handleEvent({
+          kind: 'bubble',
+          text: act.emoji ? `${act.emoji} ${text}` : text,
+          ttlMs: 3600,
+        });
+        break;
+      }
+      case 'interact_peer': {
+        const action: CoworkInteractAction = act.action || 'pet';
+        coworkClient.sendInteract(action);
+        coworkDesk.playPeerCelebration();
+        break;
+      }
+      case 'pomo_start': {
+        const pomo: CoworkPomoEvent = {
+          state: 'start',
+          durationSec: act.durationSec || 25 * 60,
+          startedAt: Date.now(),
+        };
+        coworkDesk.applyPomoEvent(pomo);
+        coworkClient.sendPomo(pomo);
+        break;
+      }
+      case 'pomo_break': {
+        const pomo: CoworkPomoEvent = {
+          state: 'break',
+          durationSec: act.durationSec || 5 * 60,
+          startedAt: Date.now(),
+        };
+        coworkDesk.applyPomoEvent(pomo);
+        coworkClient.sendPomo(pomo);
+        break;
+      }
+      case 'pomo_stop': {
+        const pomo: CoworkPomoEvent = {
+          state: 'stop',
+          durationSec: 0,
+          startedAt: Date.now(),
+        };
+        coworkDesk.applyPomoEvent(pomo);
+        coworkClient.sendPomo(pomo);
+        break;
+      }
+    }
   });
 
   await listen<string>('kuro-peek-edge', (ev) => {
@@ -1524,17 +1882,47 @@ async function bootstrap(): Promise<void> {
   });
 
   let lastPetHover = false;
+  let lastPeerPetHover = false;
   await listen<WindowCursorInfo>('kuro-cursor', (ev) => {
     const c = ev.payload;
     altOverride = Boolean(c.altOverride);
+    const interactive = !settings.clickThroughLocked || altOverride;
+
+    if (isDualStageActive()) {
+      const overPeerSlot = c.relX >= 0.5;
+      const localRelX = overPeerSlot ? 1.15 : c.relX * 2;
+      const localOverCat = !overPeerSlot && c.overCat;
+      const peerRelX = overPeerSlot ? (c.relX - 0.5) * 2 : -0.15;
+      const peerOverCat = overPeerSlot && c.overCat && interactive;
+
+      if (active3d && engine3d) engine3d.onWindowCursor(localRelX, c.relY, localOverCat);
+      else engine.onWindowCursor(localRelX, c.relY, localOverCat);
+      coworkDesk.onPeerWindowCursor(peerRelX, c.relY, peerOverCat);
+
+      const petHover = localOverCat && interactive;
+      if (petHover !== lastPetHover) {
+        lastPetHover = petHover;
+        canvas.classList.toggle('pet-hover', petHover);
+        canvas3d.classList.toggle('pet-hover', petHover);
+      }
+      if (peerOverCat !== lastPeerPetHover) {
+        lastPeerPetHover = peerOverCat;
+        coworkDesk.setPeerHoverCursor(peerOverCat);
+      }
+      return;
+    }
+
     if (active3d && engine3d) engine3d.onWindowCursor(c.relX, c.relY, c.overCat);
     else engine.onWindowCursor(c.relX, c.relY, c.overCat);
-    const interactive = !settings.clickThroughLocked || altOverride;
     const petHover = c.overCat && interactive;
     if (petHover !== lastPetHover) {
       lastPetHover = petHover;
       canvas.classList.toggle('pet-hover', petHover);
       canvas3d.classList.toggle('pet-hover', petHover);
+    }
+    if (lastPeerPetHover) {
+      lastPeerPetHover = false;
+      coworkDesk.setPeerHoverCursor(false);
     }
   });
 
@@ -1665,15 +2053,22 @@ async function bootstrap(): Promise<void> {
     const downY = e.clientY;
     const downAt = performance.now();
 
+    const isSharedMode = Boolean(isDualStageActive() && settings.coworkLayout !== 'dual');
+    const isPeerTarget = isSharedMode
+      ? downX >= window.innerWidth * 0.5
+      : isDualStageActive() && peerSlotEl.contains(e.target as Node);
+
     // On Linux, startDragging() must fire synchronously inside mousedown,
     // so only intercept direct taps on the crisp nose/tail hotspots; everywhere else drags immediately.
     if (!usesNativeDrag) {
-      const zone =
-        active3d && engine3d
+      const zone = isPeerTarget
+        ? coworkDesk.hitTestPeerZoneAtClientPoint(downX, downY)
+        : active3d && engine3d
           ? engine3d.hitTestCatZoneAtClientPoint(downX, downY)
           : engine.hitTestCatZoneAtClientPoint(downX, downY);
       if (zone === 'nose' || zone === 'tail') {
-        if (active3d && engine3d) engine3d.onCatTapAtClientPoint(downX, downY);
+        if (isPeerTarget) coworkDesk.onPeerTapAtClientPoint(downX, downY);
+        else if (active3d && engine3d) engine3d.onCatTapAtClientPoint(downX, downY);
         else engine.onCatTapAtClientPoint(downX, downY);
         return;
       }
@@ -1722,7 +2117,8 @@ async function bootstrap(): Promise<void> {
       const dt = performance.now() - downAt;
       const dist = Math.hypot(ev.clientX - downX, ev.clientY - downY);
       if (dist < DRAG_THRESHOLD_PX && dt <= TAP_MAX_MS) {
-        if (active3d && engine3d) engine3d.onCatTapAtClientPoint(downX, downY);
+        if (isPeerTarget) coworkDesk.onPeerTapAtClientPoint(downX, downY);
+        else if (active3d && engine3d) engine3d.onCatTapAtClientPoint(downX, downY);
         else engine.onCatTapAtClientPoint(downX, downY);
       }
     };
@@ -1741,6 +2137,7 @@ async function bootstrap(): Promise<void> {
   };
   canvas3dMouseDownListener = handleCanvasMouseDown;
   canvas.addEventListener('mousedown', handleCanvasMouseDown);
+  peerSlotEl.addEventListener('mousedown', handleCanvasMouseDown);
 
   // Right-click opens sleek dark glass settings menu (both 2D & 3D canvases!)
   const handleCanvasContextMenu = (e: MouseEvent) => {
@@ -1754,6 +2151,7 @@ async function bootstrap(): Promise<void> {
   };
   canvas3dContextMenuListener = handleCanvasContextMenu;
   canvas.addEventListener('contextmenu', handleCanvasContextMenu);
+  peerSlotEl.addEventListener('contextmenu', handleCanvasContextMenu);
   const handleCanvasDblClick = () => {
     if (engine.getPeekEdge() !== 'none' || (engine3d?.getPeekEdge() ?? 'none') !== 'none') {
       engine.setPeekEdge('none');
@@ -1921,6 +2319,7 @@ async function bootstrap(): Promise<void> {
     const useWin7Ulw = await invoke<boolean>('is_win7_ulw_mode');
     if (useWin7Ulw) {
       isWin7Ulw = true;
+      coworkDesk.setWin7Ulw(true);
       applyPetOpacity(settings.opacity);
       activateRenderEngine();
       document.documentElement.classList.add('win7-ulw-mode');

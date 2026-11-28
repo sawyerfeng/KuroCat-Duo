@@ -2,6 +2,7 @@
 
 mod cats;
 mod config;
+mod cowork_host;
 mod game_detect;
 mod i18n;
 mod input_hook;
@@ -52,7 +53,31 @@ pub fn base_dimensions(layout: &str) -> (f64, f64) {
 }
 
 pub fn window_dimensions(layout: &str, scale: f64) -> (f64, f64) {
-    let (bw, bh) = base_dimensions(layout);
+    window_dimensions_for(layout, scale, false, "shared")
+}
+
+pub fn cowork_base_width(layout: &str, cowork_enabled: bool, cowork_layout: &str) -> f64 {
+    let (bw, _) = base_dimensions(layout);
+    if !cowork_enabled {
+        return bw;
+    }
+    if cowork_layout == "dual" {
+        bw * 2.0
+    } else if layout == "108" {
+        724.0
+    } else {
+        564.0
+    }
+}
+
+pub fn window_dimensions_for(
+    layout: &str,
+    scale: f64,
+    cowork_enabled: bool,
+    cowork_layout: &str,
+) -> (f64, f64) {
+    let (_, bh) = base_dimensions(layout);
+    let total_bw = cowork_base_width(layout, cowork_enabled, cowork_layout);
     let s = scale.clamp(0.20, 1.50);
     #[cfg(windows)]
     let (min_w, min_h) = if win_needs_win7_ulw() {
@@ -63,7 +88,7 @@ pub fn window_dimensions(layout: &str, scale: f64) -> (f64, f64) {
     #[cfg(not(windows))]
     let (min_w, min_h) = (MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT);
     (
-        (bw * s).round().max(min_w),
+        (total_bw * s).round().max(min_w),
         (bh * s).round().max(min_h),
     )
 }
@@ -272,8 +297,10 @@ fn resize_window_anchored_bottom_right(
     win: &tauri::WebviewWindow,
     layout: &str,
     scale: f64,
+    cowork_enabled: bool,
+    cowork_layout: &str,
 ) -> Option<(i32, i32)> {
-    let (new_w, new_h) = window_dimensions(layout, scale);
+    let (new_w, new_h) = window_dimensions_for(layout, scale, cowork_enabled, cowork_layout);
     let active_peek_edge = win
         .state::<AppState>()
         .peek_edge
@@ -466,6 +493,7 @@ pub(crate) fn should_hide_desktop_pet(s: &AppSettings) -> bool {
 pub fn shutdown_pet_windows() {
     APP_SHUTTING_DOWN.store(true, Ordering::SeqCst);
     obs::shutdown_obs_server();
+    cowork_host::shutdown_cowork_host();
     if let Some(app) = APP_HANDLE_FOR_SHUTDOWN.get() {
         if let Some(w) = app.get_webview_window("live") {
             let _ = w.destroy();
@@ -638,6 +666,17 @@ pub fn run_hook_cli(args: &[String]) {
     mcp::run_hook_cli(args);
 }
 
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoworkStatusSnapshot {
+    pub state: String,
+    pub mode: String,
+    pub room: String,
+    pub peer_connected: bool,
+    pub peer_name: String,
+    pub detail: String,
+}
+
 pub struct AppState {
     pub settings: Arc<Mutex<AppSettings>>,
     pub menu_open: Arc<AtomicBool>,
@@ -652,6 +691,7 @@ pub struct AppState {
     pub paused_guard: Arc<AtomicBool>,
     pub peek_edge: Arc<Mutex<String>>,
     pub peek_preview_edge: Arc<Mutex<String>>,
+    pub cowork_status: Arc<Mutex<CoworkStatusSnapshot>>,
 }
 
 /// Shared Chromium / WebView2 lean runtime flags.
@@ -751,6 +791,67 @@ fn get_cats() -> Vec<CatSkinConfig> {
 #[tauri::command]
 fn get_game_active() -> bool {
     game_detect::is_game_active()
+}
+
+#[tauri::command]
+fn get_cowork_host_info(state: State<'_, AppState>) -> cowork_host::CoworkHostInfo {
+    let (port, room) = {
+        let s = state.settings.lock().unwrap();
+        (s.cowork_lan_port, s.cowork_room_code.clone())
+    };
+    cowork_host::get_host_info(port, &room)
+}
+
+#[tauri::command]
+fn get_cowork_status(state: State<'_, AppState>) -> CoworkStatusSnapshot {
+    state.cowork_status.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn cowork_report_status(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    status: CoworkStatusSnapshot,
+) {
+    let prev_peer = {
+        let mut guard = state.cowork_status.lock().unwrap();
+        let prev = guard.peer_connected;
+        *guard = status.clone();
+        prev
+    };
+    let _ = app.emit("kuro-cowork-status", status.clone());
+
+    if prev_peer != status.peer_connected {
+        let (cowork_enabled, kb_layout, scale, cowork_layout) = {
+            let s = state.settings.lock().unwrap();
+            (
+                s.cowork_enabled,
+                s.keyboard_layout.clone(),
+                s.scale,
+                s.cowork_layout.clone(),
+            )
+        };
+        let dual_visual = cowork_enabled && status.peer_connected;
+        if let Some(win) = app.get_webview_window("main") {
+            if let Some((nx, ny)) = resize_window_anchored_bottom_right(
+                &win,
+                &kb_layout,
+                scale,
+                dual_visual,
+                &cowork_layout,
+            ) {
+                let mut s = state.settings.lock().unwrap();
+                s.x = Some(nx);
+                s.y = Some(ny);
+            }
+            reposition_context_menu_if_open(&app);
+        }
+    }
+}
+
+#[tauri::command]
+fn cowork_action(app: AppHandle, payload: serde_json::Value) {
+    let _ = app.emit("kuro-cowork-action", payload);
 }
 
 #[tauri::command]
@@ -942,6 +1043,14 @@ fn update_settings(app: AppHandle, state: State<'_, AppState>, mut patch: AppSet
     patch.headphone_mode = config::normalize_headphone_mode(&patch.headphone_mode);
     patch.fps_cap = config::normalize_fps_cap(patch.fps_cap);
     patch.language = config::normalize_language(&patch.language);
+    patch.cowork_mode = config::normalize_cowork_mode(&patch.cowork_mode);
+    patch.cowork_relay_url =
+        config::normalize_cowork_url(&patch.cowork_relay_url, &config::default_cowork_relay_url());
+    patch.cowork_room_code = config::normalize_cowork_room_code(&patch.cowork_room_code);
+    patch.cowork_lan_port = config::normalize_cowork_lan_port(patch.cowork_lan_port);
+    patch.cowork_lan_host_url = config::normalize_cowork_url(&patch.cowork_lan_host_url, "");
+    patch.cowork_nickname = config::normalize_cowork_nickname(&patch.cowork_nickname);
+    patch.cowork_layout = config::normalize_cowork_layout(&patch.cowork_layout);
 
     let (
         prev_autostart,
@@ -950,6 +1059,8 @@ fn update_settings(app: AppHandle, state: State<'_, AppState>, mut patch: AppSet
         prev_hide_pet,
         prev_live_enabled,
         prev_language,
+        prev_cowork_enabled,
+        prev_cowork_layout,
     ) = {
         let s = state.settings.lock().unwrap();
         (
@@ -959,6 +1070,8 @@ fn update_settings(app: AppHandle, state: State<'_, AppState>, mut patch: AppSet
             should_hide_desktop_pet(&s),
             s.live_capture_enabled,
             s.language.clone(),
+            s.cowork_enabled,
+            s.cowork_layout.clone(),
         )
     };
     if patch.autostart != prev_autostart {
@@ -967,13 +1080,34 @@ fn update_settings(app: AppHandle, state: State<'_, AppState>, mut patch: AppSet
 
     state.mcp_enabled.store(patch.mcp_enabled, Ordering::Relaxed);
     obs::sync_obs_server(&app, patch.obs_enabled, patch.obs_port);
+    cowork_host::sync_cowork_host(
+        patch.cowork_enabled && patch.cowork_mode == "lan_host",
+        patch.cowork_lan_port,
+        &patch.cowork_room_code,
+    );
 
     let next_hide_pet = should_hide_desktop_pet(&patch);
     if next_hide_pet != prev_hide_pet && !state.paused_guard.load(Ordering::Relaxed) {
         set_pet_visible(&app, !next_hide_pet);
     }
 
-    let size_changed = (patch.scale - prev_scale).abs() > 0.005 || patch.keyboard_layout != prev_layout;
+    let peer_connected = if patch.cowork_enabled {
+        state.cowork_status.lock().unwrap().peer_connected
+    } else {
+        let mut st = state.cowork_status.lock().unwrap();
+        let was_connected = st.peer_connected;
+        st.peer_connected = false;
+        st.state = "off".to_string();
+        st.peer_name.clear();
+        was_connected
+    };
+    let prev_dual_visual = prev_cowork_enabled && peer_connected;
+    let next_dual_visual = patch.cowork_enabled && peer_connected;
+
+    let size_changed = (patch.scale - prev_scale).abs() > 0.005
+        || patch.keyboard_layout != prev_layout
+        || next_dual_visual != prev_dual_visual
+        || (next_dual_visual && patch.cowork_layout != prev_cowork_layout);
     #[cfg(windows)]
     if win_needs_win7_ulw() {
         win7_layered::set_opacity(patch.opacity);
@@ -981,9 +1115,13 @@ fn update_settings(app: AppHandle, state: State<'_, AppState>, mut patch: AppSet
     set_pet_always_on_top(&app, patch.always_on_top);
     if let Some(win) = app.get_webview_window("main") {
         if size_changed {
-            if let Some((nx, ny)) =
-                resize_window_anchored_bottom_right(&win, &patch.keyboard_layout, patch.scale)
-            {
+            if let Some((nx, ny)) = resize_window_anchored_bottom_right(
+                &win,
+                &patch.keyboard_layout,
+                patch.scale,
+                next_dual_visual,
+                &patch.cowork_layout,
+            ) {
                 patch.x = Some(nx);
                 patch.y = Some(ny);
             }
@@ -2579,7 +2717,9 @@ pub fn reload_and_emit_all(app: &AppHandle) {
         let mut s = state.settings.lock().unwrap();
         let disk_settings = load_settings();
         let sc = (s.scale - disk_settings.scale).abs() > 0.01
-            || s.keyboard_layout != disk_settings.keyboard_layout;
+            || s.keyboard_layout != disk_settings.keyboard_layout
+            || s.cowork_enabled != disk_settings.cowork_enabled
+            || (disk_settings.cowork_enabled && s.cowork_layout != disk_settings.cowork_layout);
         let tc = s.always_on_top != disk_settings.always_on_top;
         let hpc = should_hide_desktop_pet(&s) != should_hide_desktop_pet(&disk_settings);
         let lns = s.live_capture_enabled != disk_settings.live_capture_enabled
@@ -2599,6 +2739,11 @@ pub fn reload_and_emit_all(app: &AppHandle) {
         .mcp_enabled
         .store(disk_settings.mcp_enabled, Ordering::Relaxed);
     obs::sync_obs_server(app, disk_settings.obs_enabled, disk_settings.obs_port);
+    cowork_host::sync_cowork_host(
+        disk_settings.cowork_enabled && disk_settings.cowork_mode == "lan_host",
+        disk_settings.cowork_lan_port,
+        &disk_settings.cowork_room_code,
+    );
     if live_needs_sync
         || (disk_settings.live_capture_enabled && app.get_webview_window("live").is_none())
     {
@@ -2639,10 +2784,13 @@ pub fn reload_and_emit_all(app: &AppHandle) {
     let _ = display_changed;
     if let Some(win) = app.get_webview_window("main") {
         if size_changed {
+            let peer_connected = state.cowork_status.lock().unwrap().peer_connected;
             let _ = resize_window_anchored_bottom_right(
                 &win,
                 &disk_settings.keyboard_layout,
                 disk_settings.scale,
+                disk_settings.cowork_enabled && peer_connected,
+                &disk_settings.cowork_layout,
             );
         }
     }
@@ -2678,10 +2826,18 @@ fn start_storage_watcher(app: AppHandle) {
 pub fn apply_scale_and_save(app: &AppHandle, scale: f64) {
     let clamped = scale.clamp(0.20, 1.50);
     let state = app.state::<AppState>();
-    let layout = { state.settings.lock().unwrap().keyboard_layout.clone() };
-    let new_pos = app
-        .get_webview_window("main")
-        .and_then(|win| resize_window_anchored_bottom_right(&win, &layout, clamped));
+    let peer_connected = state.cowork_status.lock().unwrap().peer_connected;
+    let (layout, cowork_on, cowork_layout) = {
+        let s = state.settings.lock().unwrap();
+        (
+            s.keyboard_layout.clone(),
+            s.cowork_enabled && peer_connected,
+            s.cowork_layout.clone(),
+        )
+    };
+    let new_pos = app.get_webview_window("main").and_then(|win| {
+        resize_window_anchored_bottom_right(&win, &layout, clamped, cowork_on, &cowork_layout)
+    });
     let updated = {
         let mut s = state.settings.lock().unwrap();
         s.scale = clamped;
@@ -2698,10 +2854,18 @@ pub fn apply_scale_and_save(app: &AppHandle, scale: f64) {
 pub fn apply_keyboard_layout_and_save(app: &AppHandle, layout: &str) {
     let normalized = normalize_keyboard_layout(layout);
     let state = app.state::<AppState>();
-    let cur_scale = { state.settings.lock().unwrap().scale };
-    let new_pos = app
-        .get_webview_window("main")
-        .and_then(|win| resize_window_anchored_bottom_right(&win, &normalized, cur_scale));
+    let peer_connected = state.cowork_status.lock().unwrap().peer_connected;
+    let (cur_scale, cowork_on, cowork_layout) = {
+        let s = state.settings.lock().unwrap();
+        (
+            s.scale,
+            s.cowork_enabled && peer_connected,
+            s.cowork_layout.clone(),
+        )
+    };
+    let new_pos = app.get_webview_window("main").and_then(|win| {
+        resize_window_anchored_bottom_right(&win, &normalized, cur_scale, cowork_on, &cowork_layout)
+    });
     let updated = {
         let mut s = state.settings.lock().unwrap();
         s.keyboard_layout = normalized;
@@ -4346,13 +4510,21 @@ fn start_hit_test_loop(
             let rx = (cx - win_x) as f64 / w;
             let ry = (cy - win_y) as f64 / h;
             let inside = rx >= 0.0 && rx <= 1.0 && ry >= 0.0 && ry <= 1.0;
-            let (locked, always_on_top, is_108, cur_scale) = {
+            let peer_connected = app
+                .state::<AppState>()
+                .cowork_status
+                .lock()
+                .map(|st| st.peer_connected)
+                .unwrap_or(false);
+            let (locked, always_on_top, is_108, cur_scale, cowork_on, cowork_is_dual) = {
                 let s = settings.lock().unwrap();
                 (
                     s.click_through_locked,
                     s.always_on_top,
                     s.keyboard_layout == "108",
                     s.scale.clamp(0.20, 1.50),
+                    s.cowork_enabled && peer_connected,
+                    s.cowork_layout == "dual",
                 )
             };
             let layout_str = if is_108 { "108" } else { "65" };
@@ -4616,7 +4788,10 @@ fn start_hit_test_loop(
 
             // Map window-relative (rx, ry) into exact pet-local (pet_rx, pet_ry),
             // since at small scales (20%..90%) the pet is anchored bottom-right inside a min-safe menu window!
-            let (bw, bh) = base_dimensions(layout_str);
+            // In dual-pet Co-Work mode, the window spans 2 equal horizontal slots: [0..0.5) local, [0.5..1.0] peer.
+            let (_, bh) = base_dimensions(layout_str);
+            let cowork_layout_str = if cowork_is_dual { "dual" } else { "shared" };
+            let bw = cowork_base_width(layout_str, cowork_on, cowork_layout_str);
             let win_log_w = (w / sf).max(1.0);
             let win_log_h = (h / sf).max(1.0);
             let pet_w_frac = ((bw * cur_scale) / win_log_w).clamp(0.05, 1.0);
@@ -4638,7 +4813,40 @@ fn start_hit_test_loop(
                     (false, false)
                 }
             } else if inside_pet {
-                is_over_interactive_silhouette(pet_rx, pet_ry, is_108, &cur_peek)
+                if cowork_on && cowork_is_dual {
+                    let slot_rx = if pet_rx < 0.5 {
+                        pet_rx * 2.0
+                    } else {
+                        (pet_rx - 0.5) * 2.0
+                    };
+                    let (slot_interactive, slot_cat) =
+                        is_over_interactive_silhouette(slot_rx, pet_ry, is_108, &cur_peek);
+                    let over_cowork_bar = (pet_ry >= 0.88 && pet_ry <= 0.99 && pet_rx >= 0.08 && pet_rx <= 0.92)
+                        || (pet_ry >= 0.01 && pet_ry <= 0.11 && pet_rx >= 0.25 && pet_rx <= 0.75);
+                    (slot_interactive || over_cowork_bar, slot_cat)
+                } else if cowork_on {
+                    // Shared single-keyboard compact mode: 2 cats shoulder-to-shoulder behind 1 centered desk,
+                    // keeping all outer transparent corners 100% click-through!
+                    let dx_l = (pet_rx - 0.34) / 0.19;
+                    let dy_l = (pet_ry - 0.49) / 0.26;
+                    let over_left_cat = (dx_l * dx_l + dy_l * dy_l) <= 1.0;
+                    let dx_r = (pet_rx - 0.67) / 0.19;
+                    let dy_r = (pet_ry - 0.49) / 0.26;
+                    let over_right_cat = (dx_r * dx_r + dy_r * dy_r) <= 1.0;
+                    let over_cat_any = over_left_cat || over_right_cat;
+                    let over_tails =
+                        pet_rx >= 0.78 && pet_rx <= 0.96 && pet_ry >= 0.48 && pet_ry <= 0.74;
+                    let over_shared_desk =
+                        pet_rx >= 0.14 && pet_rx <= 0.86 && pet_ry >= 0.65 && pet_ry <= 0.94;
+                    let over_cowork_bar = (pet_ry >= 0.88 && pet_ry <= 0.99 && pet_rx >= 0.16 && pet_rx <= 0.84)
+                        || (pet_ry >= 0.01 && pet_ry <= 0.11 && pet_rx >= 0.25 && pet_rx <= 0.75);
+                    (
+                        over_cat_any || over_tails || over_shared_desk || over_cowork_bar,
+                        over_cat_any,
+                    )
+                } else {
+                    is_over_interactive_silhouette(pet_rx, pet_ry, is_108, &cur_peek)
+                }
             } else {
                 (false, false)
             };
@@ -5758,11 +5966,24 @@ pub fn run() {
             paused_guard,
             peek_edge: Arc::new(Mutex::new("none".to_string())),
             peek_preview_edge: Arc::new(Mutex::new("none".to_string())),
+            cowork_status: Arc::new(Mutex::new(CoworkStatusSnapshot {
+                state: "off".to_string(),
+                mode: initial_settings.cowork_mode.clone(),
+                room: initial_settings.cowork_room_code.clone(),
+                peer_connected: false,
+                peer_name: String::new(),
+                detail: String::new(),
+            })),
         })
         .setup(move |app| {
             let handle = app.handle().clone();
             let _ = APP_HANDLE_FOR_SHUTDOWN.set(handle.clone());
             let s = settings_for_setup.lock().unwrap().clone();
+            cowork_host::sync_cowork_host(
+                s.cowork_enabled && s.cowork_mode == "lan_host",
+                s.cowork_lan_port,
+                &s.cowork_room_code,
+            );
 
             #[cfg(target_os = "macos")]
             {
@@ -5770,7 +5991,13 @@ pub fn run() {
             }
 
             if let Some(win) = app.get_webview_window("main") {
-                let (win_w, win_h) = window_dimensions(&s.keyboard_layout, s.scale);
+                // Always start in compact single-pet dimensions; automatically expands once a partner joins!
+                let (win_w, win_h) = window_dimensions_for(
+                    &s.keyboard_layout,
+                    s.scale,
+                    false,
+                    &s.cowork_layout,
+                );
                 let _ = win.set_size(Size::Logical(LogicalSize::new(win_w, win_h)));
                 #[cfg(not(target_os = "macos"))]
                 let (target_x, target_y, sz) = {
@@ -5959,6 +6186,10 @@ pub fn run() {
             trim_idle_memory,
             get_cats,
             get_game_active,
+            get_cowork_host_info,
+            get_cowork_status,
+            cowork_report_status,
+            cowork_action,
             get_admin_status,
             diagnose_macos_input,
             restart_as_admin,
