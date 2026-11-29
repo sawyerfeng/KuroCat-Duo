@@ -1,6 +1,6 @@
 [package]
 name = "kurocat-duo"
-version = "1.0.5"
+version = "1.0.6"
 description = "Two-player co-working desktop cat companion for Windows, macOS, and Linux"
 authors = ["sawyerfeng", "Kevin Hao"]
 edition = "2021"

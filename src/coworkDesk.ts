@@ -660,6 +660,11 @@ export class CoWorkDeskController {
     this.getActivePeerEngine()?.triggerCoWorkGreet?.(kind, -1);
   }
 
+  public triggerPeerBoop(): void {
+    if (!this.enabled || !this.peerConnected) return;
+    this.getActivePeerEngine()?.triggerBoopDemo?.();
+  }
+
   public setComboHeat(heat: number): void {
     this.peerEngine2d?.setComboHeat(heat);
     this.peerEngine3d?.setComboHeat(heat);

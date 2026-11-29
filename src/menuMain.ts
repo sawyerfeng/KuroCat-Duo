@@ -157,7 +157,7 @@ let catList: CatSkinConfig[] = [...DEFAULT_BUILTIN_CATS];
 let resolvedBackendLocale: string | null = null;
 let sliderDragging = false;
 let opacitySliderDragging = false;
-let currentAppVersion = '1.0.5';
+let currentAppVersion = '1.0.6';
 let cachedUpdateInfo: UpdateInfo | null = null;
 let updateBusy = false;
 let activeTab: MenuTabId = 'appearance';
@@ -1124,6 +1124,18 @@ async function bootstrap(): Promise<void> {
           break;
         case 'cowork-heart':
           void invoke('cowork_action', { payload: { type: 'interact_peer', action: 'heart' } });
+          break;
+        case 'cowork-hiss':
+          void invoke('cowork_action', { payload: { type: 'interact_peer', action: 'hiss' } });
+          break;
+        case 'cowork-playfight':
+          void invoke('cowork_action', { payload: { type: 'interact_peer', action: 'playfight' } });
+          break;
+        case 'cowork-boop':
+          void invoke('cowork_action', { payload: { type: 'interact_peer', action: 'boop' } });
+          break;
+        case 'cowork-sniff':
+          void invoke('cowork_action', { payload: { type: 'interact_peer', action: 'sniff' } });
           break;
         case 'cowork-highfive':
           void invoke('cowork_action', { payload: { type: 'interact_peer', action: 'highfive_offer' } });

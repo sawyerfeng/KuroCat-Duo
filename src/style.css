@@ -169,16 +169,96 @@ html.win7-ulw-mode .tail-picker-bar {
   transition: opacity 0.18s ease;
 }
 
+/* Edge-peek bubble anchoring: hug right beside the peeking cat(s) instead of floating in top-left! */
+.desk-stage.peek-edge-right #agent-bubble {
+  left: auto;
+  right: 26%;
+  top: 44%;
+  transform: translateY(-50%);
+  max-width: 70%;
+  animation: agentBubblePeekIn 0.18s ease-out;
+}
+
+.desk-stage.peek-edge-left #agent-bubble {
+  left: 26%;
+  right: auto;
+  top: 44%;
+  transform: translateY(-50%);
+  max-width: 70%;
+  animation: agentBubblePeekIn 0.18s ease-out;
+}
+
+.desk-stage.cowork-active.cowork-peeking.peek-edge-right #agent-bubble {
+  left: auto;
+  right: 22%;
+  top: 29%;
+  transform: translateY(-50%);
+  max-width: 74%;
+  animation: agentBubblePeekIn 0.18s ease-out;
+}
+
+.desk-stage.cowork-active.cowork-peeking.peek-edge-right #peer-bubble {
+  left: auto;
+  right: 22%;
+  top: 63%;
+  transform: translateY(-50%);
+  max-width: 74%;
+  animation: agentBubblePeekIn 0.18s ease-out;
+}
+
+.desk-stage.cowork-active.cowork-peeking.peek-edge-left #agent-bubble {
+  left: 22%;
+  right: auto;
+  top: 29%;
+  transform: translateY(-50%);
+  max-width: 74%;
+  animation: agentBubblePeekIn 0.18s ease-out;
+}
+
+.desk-stage.cowork-active.cowork-peeking.peek-edge-left #peer-bubble {
+  left: 22%;
+  right: auto;
+  top: 63%;
+  transform: translateY(-50%);
+  max-width: 74%;
+  animation: agentBubblePeekIn 0.18s ease-out;
+}
+
+.desk-stage.peek-edge-right ~ .cowork-pomo-pill {
+  left: auto;
+  right: 8px;
+  transform: none;
+}
+
+.desk-stage.peek-edge-left ~ .cowork-pomo-pill {
+  left: 8px;
+  right: auto;
+  transform: none;
+}
+
+@keyframes agentBubblePeekIn {
+  from {
+    opacity: 0;
+    transform: translateY(-50%) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(-50%) scale(1);
+  }
+}
+
 .peer-interact-dock {
   position: absolute;
-  top: 8px;
+  top: 6px;
   left: 50%;
   transform: translateX(-50%) translateY(0);
-  display: inline-flex;
+  display: inline-grid;
+  grid-template-columns: repeat(6, 24px);
   align-items: center;
-  gap: 2px;
-  padding: 3px 5px;
-  border-radius: 999px;
+  justify-items: center;
+  gap: 3px;
+  padding: 4px 6px;
+  border-radius: 14px;
   background: rgba(18, 20, 26, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
@@ -190,6 +270,10 @@ html.win7-ulw-mode .tail-picker-bar {
 
 .peer-interact-dock.hidden {
   display: none !important;
+}
+
+.desk-stage.cowork-active:not(.cowork-peeking) .peer-interact-dock:not(.hidden) ~ #peer-bubble {
+  top: 66px;
 }
 
 .peer-dock-btn {

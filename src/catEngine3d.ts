@@ -980,6 +980,7 @@ export class KuroCatEngine3D {
       | 'feed_coffee'
       | 'celebrate'
       | 'heart'
+      | 'playfight'
       | 'glare_jealous'
       | 'peek_watch';
     t0: number;
@@ -2845,6 +2846,7 @@ export class KuroCatEngine3D {
       | 'feed_coffee'
       | 'celebrate'
       | 'heart'
+      | 'playfight'
       | 'glare_jealous'
       | 'peek_watch',
     towardSide: -1 | 1,
@@ -2860,24 +2862,26 @@ export class KuroCatEngine3D {
         ? 6.0
         : kind === 'highfive_miss'
           ? 1.6
-          : kind === 'celebrate'
-            ? 3.0
-            : kind === 'cuddle' || kind === 'heart'
-              ? 2.8
-              : kind === 'sniff'
-                ? 2.6
-                : kind === 'glare_jealous'
-                  ? 1.9
-                  : kind === 'peek_watch'
-                    ? 2.2
-                    : 2.4;
+          : kind === 'playfight'
+            ? 3.1
+            : kind === 'celebrate'
+              ? 3.0
+              : kind === 'cuddle' || kind === 'heart'
+                ? 2.8
+                : kind === 'sniff'
+                  ? 2.6
+                  : kind === 'glare_jealous'
+                    ? 1.9
+                    : kind === 'peek_watch'
+                      ? 2.2
+                      : 2.4;
     this.coworkGreet = { kind, t0: this.elapsed, dur, side: towardSide, fxStage: 0 };
 
-    if (kind === 'hiss') {
+    if (kind === 'hiss' || kind === 'playfight') {
       this.isCross = true;
-      this.annoy = 0.92;
+      this.annoy = kind === 'playfight' ? 0.96 : 0.92;
       this.lastPoke = this.elapsed;
-      this.sSquash.kick(-0.34);
+      this.sSquash.kick(kind === 'playfight' ? -0.40 : -0.34);
     } else if (kind === 'cuddle' || kind === 'heart') {
       this.petting = true;
       this.petUntil = Math.max(this.petUntil, this.elapsed + dur - 0.2);
@@ -3996,14 +4000,53 @@ export class KuroCatEngine3D {
       const g = this.coworkGreet;
       const gu = (t - g.t0) / g.dur;
       if (gu >= 1) {
-        if (g.kind === 'hiss') {
+        if (g.kind === 'hiss' || g.kind === 'playfight') {
           this.isCross = false;
           this.annoy = 0;
         }
         this.coworkGreet = null;
       } else {
         const env = Math.sin(Math.min(1, gu) * Math.PI);
-        if (g.kind === 'hiss') {
+        if (g.kind === 'playfight') {
+          if (gu < 0.86) {
+            this.isCross = true;
+            this.annoy = 0.96;
+            this.lastPoke = t;
+            greetHissFluff = 1.48;
+            const brawl = Math.sin(gu * Math.PI * 10);
+            const lunge = Math.abs(Math.sin(gu * Math.PI * 5));
+            greetShift = g.side * (0.28 + lunge * 0.24);
+            greetHunch = 0.14 * env;
+            greetYaw = g.side * 0.44 + brawl * 0.08;
+            greetPitch = -0.06 + Math.abs(brawl) * 0.08;
+            greetRoll = -g.side * 0.12 + brawl * 0.16;
+            greetGazeX = g.side * 0.96;
+            const hitMarks = [0.14, 0.30, 0.46, 0.62, 0.78];
+            if (g.fxStage < hitMarks.length && gu >= hitMarks[g.fxStage]) {
+              g.fxStage += 1;
+              this.sSquash.kick(g.fxStage % 2 === 0 ? 0.38 : -0.34);
+              const clashX = this.homePos.x + g.side * 0.78;
+              const clashY = 0.96 + ((g.fxStage % 3) - 1) * 0.18;
+              this.spawnFx(
+                g.fxStage % 2 === 1 ? 'bang' : 'sparkle',
+                new THREE.Vector3(clashX, clashY, this.homePos.z + 0.62),
+                new THREE.Vector3((Math.random() - 0.5) * 0.35, 0.26, 0.06),
+                g.fxStage % 2 === 1 ? 0.32 : 0.24,
+                0.38,
+              );
+              this.spawnFx(
+                'dust',
+                new THREE.Vector3(clashX - g.side * 0.08, clashY - 0.14, this.homePos.z + 0.56),
+                new THREE.Vector3(-g.side * 0.26, 0.30, 0.08),
+                0.24,
+                0.52,
+              );
+            }
+          } else {
+            this.isCross = false;
+            this.annoy = 0;
+          }
+        } else if (g.kind === 'hiss') {
           if (gu < 0.74) {
             this.isCross = true;
             this.annoy = 0.92;
@@ -4721,6 +4764,7 @@ export class KuroCatEngine3D {
         this.coworkGreet !== null &&
         !this.privacyMode &&
         (this.coworkGreet.kind === 'heart' ||
+          this.coworkGreet.kind === 'playfight' ||
           ((this.coworkGreet.kind === 'highfive' ||
             this.coworkGreet.kind === 'highfive_wait' ||
             this.coworkGreet.kind === 'celebrate' ||
@@ -4830,6 +4874,16 @@ export class KuroCatEngine3D {
             this.homePos.x + g.side * 0.12 + paw.side * (0.14 + beat * 0.5),
             0.46 + lift * 0.44 + beat,
             this.homePos.z + 0.62,
+          );
+        } else if (g.kind === 'playfight') {
+          // Rapid alternating two-paw cat-boxing flurry toward the center!
+          const phase = gu * Math.PI * 14 + (isLeft ? 0 : Math.PI);
+          const jab = Math.max(0, Math.sin(phase));
+          const activeFight = gu < 0.86 ? 1 : Math.max(0, (1 - gu) / 0.14);
+          this.tmpV1.set(
+            this.homePos.x + g.side * (0.34 + jab * 0.48 * activeFight) + paw.side * 0.08,
+            0.56 + jab * 0.44 * activeFight + Math.cos(phase) * 0.08,
+            this.homePos.z + 0.54 + jab * 0.16 * activeFight,
           );
         } else {
           // Defensive hiss paw swipe toward center!
