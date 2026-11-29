@@ -336,30 +336,37 @@
             </div>
           </section>
 
-          <!-- Card 2: Connection Mode (Public Relay Room Code vs LAN / Tailscale Direct) -->
+          <!-- Card 2: Streamlined Create / Join Room Flow (Unified Invite Code + LAN/Tailscale Direct + Relay) -->
           <section class="menu-card">
-            <div class="card-head">
-              <span class="card-title" data-i18n="cowork.mode_section">连接方式</span>
-            </div>
-            <div class="seg-control seg-3 cowork-mode-seg">
-              <button class="seg-btn active" data-coworkmode="relay" data-i18n="cowork.mode_relay" type="button">公网房间码</button>
-              <button class="seg-btn" data-coworkmode="lan_host" data-i18n="cowork.mode_lan_host" type="button">局域网房主</button>
-              <button class="seg-btn" data-coworkmode="lan_join" data-i18n="cowork.mode_lan_join" type="button">局域网加入</button>
+            <div class="seg-control seg-2 cowork-mode-seg">
+              <button class="seg-btn active" data-coworkrole="create" data-i18n="cowork.role_create" type="button">🏠 创建房间</button>
+              <button class="seg-btn" data-coworkrole="join" data-i18n="cowork.role_join" type="button">🔗 加入房间</button>
             </div>
 
-            <!-- Relay Mode Fields -->
-            <div class="cowork-mode-panel" id="cowork-panel-relay">
-              <div class="cowork-field-col">
+            <!-- Role 1: Create Room (Host) -->
+            <div class="cowork-mode-panel" id="cowork-panel-create">
+              <div class="cowork-channel-row">
+                <span class="cowork-field-label" data-i18n="cowork.channel_label">通道</span>
+                <div class="seg-control seg-2 cowork-channel-seg">
+                  <button class="seg-btn active" data-coworkchannel="direct" data-i18n="cowork.channel_direct" type="button">⚡ 直连 (局域网/TS)</button>
+                  <button class="seg-btn" data-coworkchannel="relay" data-i18n="cowork.channel_relay" type="button">🌐 中继服务器</button>
+                </div>
+              </div>
+
+              <!-- Relay Server URL (shown only when channel === 'relay') -->
+              <div class="cowork-field-col hidden" id="cowork-create-relay-wrap">
                 <label class="cowork-field-label" for="cowork-relay-url" data-i18n="cowork.relay_url_label">中继服务器地址 (ws:// 或 wss://)</label>
                 <input
                   type="text"
                   id="cowork-relay-url"
                   class="cowork-input"
-                  placeholder="wss://your-relay.workers.dev"
+                  placeholder="ws://ddns.example.com:27423"
                 />
               </div>
+
+              <!-- Room Code -->
               <div class="cowork-field-col">
-                <label class="cowork-field-label" for="cowork-room-code" data-i18n="cowork.room_code_label">房间口令（双方填相同口令）</label>
+                <label class="cowork-field-label" for="cowork-room-code" data-i18n="cowork.room_code_short">房间口令</label>
                 <div class="cowork-inline-group">
                   <input
                     type="text"
@@ -369,60 +376,84 @@
                     placeholder="CAT-4829"
                   />
                   <button class="cowork-mini-btn" data-action="cowork-gen-room" type="button" data-i18n="cowork.btn_random">随机</button>
-                  <button class="cowork-mini-btn" data-action="cowork-copy-room" id="btn-copy-room" type="button" data-i18n="cowork.btn_copy">复制</button>
                 </div>
               </div>
-            </div>
 
-            <!-- LAN Host Fields -->
-            <div class="cowork-mode-panel hidden" id="cowork-panel-lan-host">
-              <div class="cowork-inline-row">
-                <div class="cowork-field-col cowork-flex-1">
+              <!-- Unified One-Click Invite Code Box -->
+              <div class="cowork-invite-card">
+                <div class="cowork-invite-head">
+                  <span class="cowork-field-label" data-i18n="cowork.invite_label">邀请码（发给好友即可一键加入）</span>
+                  <span class="cowork-ts-badge hidden" id="cowork-create-ts-badge" data-i18n="cowork.ts_detected_badge">Tailscale</span>
+                </div>
+                <div class="cowork-host-box" id="cowork-invite-box">
+                  <span class="cowork-host-addr" id="cowork-invite-preview">kuro://...</span>
+                  <button class="cowork-mini-btn accent" data-action="cowork-copy-invite" id="btn-copy-invite" type="button" data-i18n="cowork.btn_copy_invite">复制邀请码</button>
+                </div>
+                <div class="cowork-invite-alt hidden" id="cowork-invite-lan-alt">
+                  <span class="cowork-alt-addr" id="cowork-lan-alt-addr"></span>
+                  <button class="cowork-link-btn" data-action="cowork-copy-lan-invite" id="btn-copy-lan-invite" type="button" data-i18n="cowork.btn_copy_lan_invite">复制局域网码</button>
+                </div>
+              </div>
+
+              <!-- Collapsible Advanced Port (Direct mode only) -->
+              <details class="cowork-adv-details" id="cowork-direct-adv">
+                <summary class="cowork-adv-summary" data-i18n="cowork.adv_port_toggle">高级：自定义直连端口</summary>
+                <div class="cowork-field-row cowork-adv-body">
                   <label class="cowork-field-label" for="cowork-lan-port" data-i18n="cowork.lan_port_label">本地端口</label>
                   <input type="number" id="cowork-lan-port" class="cowork-input" min="1024" max="65535" value="27422" />
                 </div>
-                <div class="cowork-field-col cowork-flex-1">
-                  <label class="cowork-field-label" for="cowork-lan-pin" data-i18n="cowork.lan_pin_label">房间口令（可选）</label>
-                  <input type="text" id="cowork-lan-pin" class="cowork-input cowork-code-input" maxlength="24" placeholder="LAN" />
-                </div>
+              </details>
+
+              <div class="cowork-action-row">
+                <button class="sub-action-btn cowork-connect-btn" data-action="cowork-create-start" id="btn-cowork-create" type="button">
+                  <span id="btn-cowork-create-label" data-i18n="cowork.btn_start_room">🚀 开启房间</span>
+                </button>
+                <button class="cowork-mini-btn cowork-stop-btn hidden" data-action="cowork-disconnect" id="btn-cowork-stop-create" type="button" data-i18n="cowork.btn_disconnect">断开</button>
               </div>
-              <div class="cowork-host-box">
-                <span class="cowork-host-addr" id="cowork-host-addr">ws://127.0.0.1:27422</span>
-                <button class="cowork-mini-btn" data-action="cowork-copy-host" id="btn-copy-host" type="button" data-i18n="cowork.btn_copy_addr">复制地址</button>
-              </div>
-              <div class="cowork-host-box cowork-ts-box hidden" id="cowork-ts-host-box">
-                <span class="cowork-ts-badge" data-i18n="cowork.ts_detected_badge">Tailscale</span>
-                <span class="cowork-host-addr cowork-ts-addr" id="cowork-ts-host-addr"></span>
-                <button class="cowork-mini-btn" data-action="cowork-copy-ts-host" id="btn-copy-ts-host" type="button" data-i18n="cowork.btn_copy_ts">复制 TS</button>
-              </div>
-              <div class="live-guide-hint" data-i18n="cowork.lan_host_hint">同一 Wi-Fi 或 Tailscale 队友填上方地址即可直连</div>
             </div>
 
-            <!-- LAN Join Fields -->
-            <div class="cowork-mode-panel hidden" id="cowork-panel-lan-join">
+            <!-- Role 2: Join Room (Guest) -->
+            <div class="cowork-mode-panel hidden" id="cowork-panel-join">
               <div class="cowork-field-col">
-                <label class="cowork-field-label" for="cowork-lan-host-url" data-i18n="cowork.lan_host_url_label">房主地址 (局域网或 Tailscale IP/域名)</label>
+                <label class="cowork-field-label" for="cowork-join-input" data-i18n="cowork.join_input_label">粘贴邀请码（或服务器 / 房主地址）</label>
+                <div class="cowork-inline-group">
+                  <input
+                    type="text"
+                    id="cowork-join-input"
+                    class="cowork-input"
+                    data-i18n-placeholder="cowork.join_input_placeholder"
+                    placeholder="kuro://... 或 IP / 域名"
+                  />
+                  <button class="cowork-mini-btn" data-action="cowork-paste-join" id="btn-paste-join" type="button" data-i18n="cowork.btn_paste">粘贴</button>
+                </div>
+                <div class="cowork-parse-pill hidden" id="cowork-join-parse-pill"></div>
+              </div>
+
+              <!-- Optional Room Code (only shown when user enters a raw URL/IP without a kuro:// invite code) -->
+              <div class="cowork-field-col hidden" id="cowork-join-room-wrap">
+                <label class="cowork-field-label" for="cowork-join-room-code" data-i18n="cowork.join_room_label">房间口令</label>
                 <input
                   type="text"
-                  id="cowork-lan-host-url"
-                  class="cowork-input"
-                  data-i18n-placeholder="cowork.lan_host_url_placeholder"
-                  placeholder="100.x.x.x / xxx.ts.net / ws://IP:27422"
+                  id="cowork-join-room-code"
+                  class="cowork-input cowork-code-input"
+                  maxlength="24"
+                  placeholder="CAT-4829"
                 />
               </div>
+
+              <!-- Tailscale Online Peers (One-Click Direct Join) -->
               <div class="cowork-ts-peers hidden" id="cowork-ts-peers-wrap">
                 <span class="cowork-field-label" data-i18n="cowork.ts_peers_label">🟣 Tailscale 在线设备（点击直连）</span>
                 <div class="cowork-ts-peers-list" id="cowork-ts-peers-list"></div>
               </div>
-              <div class="cowork-field-col">
-                <label class="cowork-field-label" for="cowork-lan-join-pin" data-i18n="cowork.lan_pin_label">房间口令（可选）</label>
-                <input type="text" id="cowork-lan-join-pin" class="cowork-input cowork-code-input" maxlength="24" placeholder="LAN" />
+
+              <div class="cowork-action-row">
+                <button class="sub-action-btn cowork-connect-btn" data-action="cowork-join-connect" id="btn-cowork-join" type="button">
+                  <span id="btn-cowork-join-label" data-i18n="cowork.btn_join_room">🚀 加入房间</span>
+                </button>
+                <button class="cowork-mini-btn cowork-stop-btn hidden" data-action="cowork-disconnect" id="btn-cowork-stop-join" type="button" data-i18n="cowork.btn_disconnect">断开</button>
               </div>
             </div>
-
-            <button class="sub-action-btn cowork-connect-btn" data-action="cowork-save-connect" id="btn-cowork-connect" type="button">
-              <span data-i18n="cowork.btn_connect">保存并连接 / 重连</span>
-            </button>
           </section>
 
           <!-- Card 3: Co-Working Interactions, Status Bubbles & Shared Pomodoro -->
@@ -682,7 +713,7 @@
       <!-- Fixed Bottom Footer -->
       <div class="tab-footer">
         <button class="footer-btn" data-action="check-update" id="btn-check-update" type="button">
-          <span id="update-hint">检查更新 v1.0.6</span>
+          <span id="update-hint">检查更新 v1.0.7</span>
         </button>
         <button class="footer-btn danger" data-action="quit" data-i18n="menu.quit" type="button">退出</button>
       </div>

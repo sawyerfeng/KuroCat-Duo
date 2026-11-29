@@ -5,8 +5,10 @@ import { DEFAULT_TAIL_KEY_IDS, type KeyboardOrientation, type TailKeyMode } from
 import { DEFAULT_BUILTIN_CATS, type CatSkinConfig } from './catSkins';
 import type { KeyboardLayoutId } from './keyboardLayout';
 import {
+  buildCoworkInviteCode,
   generateRoomCode,
   normalizeRoomCode,
+  parseCoworkInviteCode,
   type CoworkLayout,
   type CoworkMode,
   type CoworkStatusSnapshot,
@@ -157,7 +159,7 @@ let catList: CatSkinConfig[] = [...DEFAULT_BUILTIN_CATS];
 let resolvedBackendLocale: string | null = null;
 let sliderDragging = false;
 let opacitySliderDragging = false;
-let currentAppVersion = '1.0.6';
+let currentAppVersion = '1.0.7';
 let cachedUpdateInfo: UpdateInfo | null = null;
 let updateBusy = false;
 let activeTab: MenuTabId = 'appearance';
@@ -192,22 +194,37 @@ const lockKbdEl = document.getElementById('lock-kbd') as HTMLElement | null;
 const coworkStatusDotEl = document.getElementById('cowork-status-dot') as HTMLSpanElement | null;
 const coworkStatusBadgeEl = document.getElementById('cowork-status-badge') as HTMLSpanElement | null;
 const coworkNicknameInputEl = document.getElementById('cowork-nickname-input') as HTMLInputElement | null;
-const coworkPanelRelayEl = document.getElementById('cowork-panel-relay') as HTMLDivElement | null;
-const coworkPanelLanHostEl = document.getElementById('cowork-panel-lan-host') as HTMLDivElement | null;
-const coworkPanelLanJoinEl = document.getElementById('cowork-panel-lan-join') as HTMLDivElement | null;
+const coworkPanelCreateEl = document.getElementById('cowork-panel-create') as HTMLDivElement | null;
+const coworkPanelJoinEl = document.getElementById('cowork-panel-join') as HTMLDivElement | null;
+const coworkCreateRelayWrapEl = document.getElementById('cowork-create-relay-wrap') as HTMLDivElement | null;
 const coworkRelayUrlEl = document.getElementById('cowork-relay-url') as HTMLInputElement | null;
 const coworkRoomCodeEl = document.getElementById('cowork-room-code') as HTMLInputElement | null;
 const coworkLanPortEl = document.getElementById('cowork-lan-port') as HTMLInputElement | null;
-const coworkLanPinEl = document.getElementById('cowork-lan-pin') as HTMLInputElement | null;
-const coworkLanHostUrlEl = document.getElementById('cowork-lan-host-url') as HTMLInputElement | null;
-const coworkLanJoinPinEl = document.getElementById('cowork-lan-join-pin') as HTMLInputElement | null;
-const coworkHostAddrEl = document.getElementById('cowork-host-addr') as HTMLSpanElement | null;
-const coworkTsHostBoxEl = document.getElementById('cowork-ts-host-box') as HTMLDivElement | null;
-const coworkTsHostAddrEl = document.getElementById('cowork-ts-host-addr') as HTMLSpanElement | null;
+const coworkDirectAdvEl = document.getElementById('cowork-direct-adv') as HTMLDetailsElement | null;
+const coworkCreateTsBadgeEl = document.getElementById('cowork-create-ts-badge') as HTMLSpanElement | null;
+const coworkInvitePreviewEl = document.getElementById('cowork-invite-preview') as HTMLSpanElement | null;
+const coworkInviteLanAltEl = document.getElementById('cowork-invite-lan-alt') as HTMLDivElement | null;
+const coworkLanAltAddrEl = document.getElementById('cowork-lan-alt-addr') as HTMLSpanElement | null;
+const btnCoworkCreateLabelEl = document.getElementById('btn-cowork-create-label') as HTMLSpanElement | null;
+const btnCoworkStopCreateEl = document.getElementById('btn-cowork-stop-create') as HTMLButtonElement | null;
+const coworkJoinInputEl = document.getElementById('cowork-join-input') as HTMLInputElement | null;
+const coworkJoinParsePillEl = document.getElementById('cowork-join-parse-pill') as HTMLDivElement | null;
+const coworkJoinRoomWrapEl = document.getElementById('cowork-join-room-wrap') as HTMLDivElement | null;
+const coworkJoinRoomCodeEl = document.getElementById('cowork-join-room-code') as HTMLInputElement | null;
+const btnCoworkJoinLabelEl = document.getElementById('btn-cowork-join-label') as HTMLSpanElement | null;
+const btnCoworkStopJoinEl = document.getElementById('btn-cowork-stop-join') as HTMLButtonElement | null;
 const coworkTsPeersWrapEl = document.getElementById('cowork-ts-peers-wrap') as HTMLDivElement | null;
 const coworkTsPeersListEl = document.getElementById('cowork-ts-peers-list') as HTMLDivElement | null;
 const coworkCustomBubbleEl = document.getElementById('cowork-custom-bubble') as HTMLInputElement | null;
 const coworkLedgerEl = document.getElementById('cowork-session-ledger') as HTMLDivElement | null;
+
+type CoworkRoleTab = 'create' | 'join';
+type CoworkCreateChannel = 'direct' | 'relay';
+
+let coworkRoleTab: CoworkRoleTab | null = null;
+let coworkCreateChannel: CoworkCreateChannel | null = null;
+let latestPrimaryInviteCode = '';
+let latestLanInviteCode = '';
 
 let coworkStatus: CoworkStatusSnapshot = {
   state: 'off',
@@ -276,15 +293,100 @@ function renderCoworkStatus(): void {
   }
 }
 
-function renderTailscaleInfo(info: CoworkHostInfo | null): void {
-  const preferredTsUrl = info?.tailscaleDnsWsUrl || info?.tailscaleWsUrl || '';
-  if (coworkTsHostBoxEl && coworkTsHostAddrEl) {
-    coworkTsHostBoxEl.classList.toggle('hidden', !preferredTsUrl);
-    if (preferredTsUrl) {
-      coworkTsHostAddrEl.textContent = preferredTsUrl;
-      coworkTsHostAddrEl.title = info?.tailscaleWsUrl || preferredTsUrl;
+function getEffectiveCoworkRole(): CoworkRoleTab {
+  if (coworkRoleTab) return coworkRoleTab;
+  return settings.coworkMode === 'lan_join' ? 'join' : 'create';
+}
+
+function getEffectiveCreateChannel(): CoworkCreateChannel {
+  if (coworkCreateChannel) return coworkCreateChannel;
+  if (settings.coworkMode === 'lan_host') return 'direct';
+  if (settings.coworkMode === 'relay' && settings.coworkRelayUrl && !/^ws:\/\/127\.0\.0\.1:27423\/?$/i.test(settings.coworkRelayUrl.trim())) {
+    return 'relay';
+  }
+  return settings.coworkMode === 'relay' ? 'relay' : 'direct';
+}
+
+function updateCoworkInvitePreview(): void {
+  const channel = getEffectiveCreateChannel();
+  const portNum = Number(coworkLanPortEl?.value || settings.coworkLanPort || 27422);
+  const port = Number.isFinite(portNum) && portNum >= 1024 && portNum <= 65535 ? Math.round(portNum) : 27422;
+  const room = normalizeRoomCode(coworkRoomCodeEl?.value || settings.coworkRoomCode || '') || (channel === 'direct' ? 'LAN' : 'CAT');
+
+  if (channel === 'relay') {
+    const relayUrl = (coworkRelayUrlEl?.value || settings.coworkRelayUrl || '').trim();
+    latestPrimaryInviteCode = buildCoworkInviteCode({
+      kind: 'relay',
+      address: relayUrl,
+      roomCode: room,
+    });
+    latestLanInviteCode = '';
+    coworkCreateTsBadgeEl?.classList.add('hidden');
+    coworkInviteLanAltEl?.classList.add('hidden');
+    if (coworkInvitePreviewEl) {
+      coworkInvitePreviewEl.textContent = latestPrimaryInviteCode || t('cowork.invite_need_relay');
+      coworkInvitePreviewEl.title = latestPrimaryInviteCode;
+    }
+    return;
+  }
+
+  // Direct channel (Tailscale preferred when installed; falls back cleanly to LAN IP)
+  const tsAddr = coworkHostInfo?.tailscaleDnsWsUrl || coworkHostInfo?.tailscaleWsUrl || '';
+  const lanAddr = coworkHostInfo?.wsUrl || `ws://127.0.0.1:${port}`;
+  const hasTs = Boolean(tsAddr);
+  latestPrimaryInviteCode = buildCoworkInviteCode({
+    kind: 'direct',
+    address: hasTs ? tsAddr : lanAddr,
+    roomCode: room,
+  });
+  latestLanInviteCode = hasTs
+    ? buildCoworkInviteCode({ kind: 'direct', address: lanAddr, roomCode: room })
+    : '';
+  coworkCreateTsBadgeEl?.classList.toggle('hidden', !hasTs);
+  if (coworkInvitePreviewEl) {
+    coworkInvitePreviewEl.textContent = latestPrimaryInviteCode;
+    coworkInvitePreviewEl.title = latestPrimaryInviteCode;
+  }
+  if (coworkInviteLanAltEl && coworkLanAltAddrEl) {
+    coworkInviteLanAltEl.classList.toggle('hidden', !latestLanInviteCode);
+    if (latestLanInviteCode) {
+      coworkLanAltAddrEl.textContent = latestLanInviteCode;
+      coworkLanAltAddrEl.title = latestLanInviteCode;
     }
   }
+}
+
+function updateJoinInputPreview(): void {
+  const raw = (coworkJoinInputEl?.value || '').trim();
+  if (!raw) {
+    coworkJoinParsePillEl?.classList.add('hidden');
+    coworkJoinRoomWrapEl?.classList.add('hidden');
+    return;
+  }
+  const parsed = parseCoworkInviteCode(raw);
+  if (!parsed) {
+    if (coworkJoinParsePillEl) {
+      coworkJoinParsePillEl.classList.remove('hidden');
+      coworkJoinParsePillEl.classList.add('is-error');
+      coworkJoinParsePillEl.textContent = t('cowork.parse_invalid');
+    }
+    coworkJoinRoomWrapEl?.classList.add('hidden');
+    return;
+  }
+  if (coworkJoinParsePillEl) {
+    coworkJoinParsePillEl.classList.remove('hidden', 'is-error');
+    const hostDisplay = parsed.url.replace(/^wss?:\/\//i, '');
+    const modeTag = parsed.kind === 'direct' ? t('cowork.parse_tag_direct') : t('cowork.parse_tag_relay');
+    const roomPart = parsed.roomCode ? ` · ${parsed.roomCode}` : '';
+    coworkJoinParsePillEl.textContent = `✓ ${modeTag} · ${hostDisplay}${roomPart}`;
+    coworkJoinParsePillEl.title = coworkJoinParsePillEl.textContent;
+  }
+  // Only show separate room-code box if the user typed a bare address without a kuro:// room code
+  coworkJoinRoomWrapEl?.classList.toggle('hidden', parsed.fromInviteUri || Boolean(parsed.roomCode));
+}
+
+function renderTailscaleInfo(info: CoworkHostInfo | null): void {
+  updateCoworkInvitePreview();
   if (coworkTsPeersWrapEl && coworkTsPeersListEl) {
     const peers = Array.isArray(info?.tailscalePeers) ? info.tailscalePeers : [];
     const port = info?.port || settings.coworkLanPort || 27422;
@@ -310,41 +412,28 @@ function renderTailscaleInfo(info: CoworkHostInfo | null): void {
 async function refreshCoworkHostInfo(): Promise<void> {
   try {
     coworkHostInfo = await invoke<CoworkHostInfo>('get_cowork_host_info');
-    if (coworkHostAddrEl && coworkHostInfo) {
-      coworkHostAddrEl.textContent = coworkHostInfo.wsUrl;
-    }
     renderTailscaleInfo(coworkHostInfo);
   } catch {
-    if (coworkHostAddrEl) {
-      coworkHostAddrEl.textContent = `ws://127.0.0.1:${settings.coworkLanPort || 27422}`;
-    }
     renderTailscaleInfo(null);
   }
 }
 
-function readCoworkFormPatch(): Partial<AppSettings> {
-  const mode: CoworkMode =
-    settings.coworkMode === 'lan_host' || settings.coworkMode === 'lan_join'
-      ? settings.coworkMode
-      : 'relay';
-  const rawPin =
-    mode === 'lan_host'
-      ? coworkLanPinEl?.value ?? settings.coworkRoomCode ?? ''
-      : mode === 'lan_join'
-        ? coworkLanJoinPinEl?.value ?? settings.coworkRoomCode ?? ''
-        : coworkRoomCodeEl?.value ?? settings.coworkRoomCode ?? '';
-  let roomCode = normalizeRoomCode(rawPin);
-  if (mode === 'relay' && !roomCode) {
-    roomCode = generateRoomCode();
+function readCoworkCreatePatch(): Partial<AppSettings> {
+  const channel = getEffectiveCreateChannel();
+  const mode: CoworkMode = channel === 'direct' ? 'lan_host' : 'relay';
+  let roomCode = normalizeRoomCode(coworkRoomCodeEl?.value ?? settings.coworkRoomCode ?? '');
+  if (!roomCode) {
+    roomCode = channel === 'direct' ? 'LAN' : generateRoomCode();
+    if (coworkRoomCodeEl) coworkRoomCodeEl.value = roomCode;
   }
   const portNum = Number(coworkLanPortEl?.value || settings.coworkLanPort || 27422);
   const coworkLanPort = Number.isFinite(portNum) && portNum >= 1024 && portNum <= 65535 ? Math.round(portNum) : 27422;
   return {
+    coworkMode: mode,
     coworkNickname: (coworkNicknameInputEl?.value ?? settings.coworkNickname ?? '').trim().slice(0, 24),
     coworkRelayUrl: (coworkRelayUrlEl?.value ?? settings.coworkRelayUrl ?? 'ws://127.0.0.1:27423').trim(),
     coworkRoomCode: roomCode,
     coworkLanPort,
-    coworkLanHostUrl: (coworkLanHostUrlEl?.value ?? settings.coworkLanHostUrl ?? '').trim(),
   };
 }
 
@@ -484,16 +573,32 @@ function syncUI(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-coworklayout]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.coworklayout === coworkLayout);
   });
-  const coworkMode: CoworkMode =
-    settings.coworkMode === 'lan_host' || settings.coworkMode === 'lan_join'
-      ? settings.coworkMode
-      : 'relay';
-  document.querySelectorAll<HTMLButtonElement>('[data-coworkmode]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.coworkmode === coworkMode);
+  const roleTab = getEffectiveCoworkRole();
+  const createChannel = getEffectiveCreateChannel();
+  document.querySelectorAll<HTMLButtonElement>('[data-coworkrole]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.coworkrole === roleTab);
   });
-  coworkPanelRelayEl?.classList.toggle('hidden', coworkMode !== 'relay');
-  coworkPanelLanHostEl?.classList.toggle('hidden', coworkMode !== 'lan_host');
-  coworkPanelLanJoinEl?.classList.toggle('hidden', coworkMode !== 'lan_join');
+  document.querySelectorAll<HTMLButtonElement>('[data-coworkchannel]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.coworkchannel === createChannel);
+  });
+  coworkPanelCreateEl?.classList.toggle('hidden', roleTab !== 'create');
+  coworkPanelJoinEl?.classList.toggle('hidden', roleTab !== 'join');
+  coworkCreateRelayWrapEl?.classList.toggle('hidden', createChannel !== 'relay');
+  coworkDirectAdvEl?.classList.toggle('hidden', createChannel !== 'direct');
+
+  const isCoworkOn = Boolean(settings.coworkEnabled);
+  if (btnCoworkCreateLabelEl) {
+    btnCoworkCreateLabelEl.textContent = t(
+      isCoworkOn ? 'cowork.btn_reconnect_room' : 'cowork.btn_start_room',
+    );
+  }
+  if (btnCoworkJoinLabelEl) {
+    btnCoworkJoinLabelEl.textContent = t(
+      isCoworkOn ? 'cowork.btn_reconnect_room' : 'cowork.btn_join_room',
+    );
+  }
+  btnCoworkStopCreateEl?.classList.toggle('hidden', !isCoworkOn);
+  btnCoworkStopJoinEl?.classList.toggle('hidden', !isCoworkOn);
 
   const syncInputIfUnfocused = (el: HTMLInputElement | null, value: string) => {
     if (!el || document.activeElement === el) return;
@@ -503,9 +608,30 @@ function syncUI(): void {
   syncInputIfUnfocused(coworkRelayUrlEl, settings.coworkRelayUrl || 'ws://127.0.0.1:27423');
   syncInputIfUnfocused(coworkRoomCodeEl, settings.coworkRoomCode || '');
   syncInputIfUnfocused(coworkLanPortEl, String(settings.coworkLanPort || 27422));
-  syncInputIfUnfocused(coworkLanPinEl, settings.coworkRoomCode || '');
-  syncInputIfUnfocused(coworkLanHostUrlEl, settings.coworkLanHostUrl || '');
-  syncInputIfUnfocused(coworkLanJoinPinEl, settings.coworkRoomCode || '');
+  syncInputIfUnfocused(coworkJoinRoomCodeEl, settings.coworkRoomCode || '');
+  // Pre-fill Join input with the last connected invite code if empty
+  if (coworkJoinInputEl && document.activeElement !== coworkJoinInputEl && !coworkJoinInputEl.value.trim()) {
+    if (settings.coworkMode === 'lan_join' && settings.coworkLanHostUrl) {
+      coworkJoinInputEl.value = buildCoworkInviteCode({
+        kind: 'direct',
+        address: settings.coworkLanHostUrl,
+        roomCode: settings.coworkRoomCode || 'LAN',
+      });
+    } else if (
+      settings.coworkMode === 'relay' &&
+      settings.coworkRelayUrl &&
+      settings.coworkRoomCode &&
+      !/^ws:\/\/127\.0\.0\.1:27423\/?$/i.test(settings.coworkRelayUrl.trim())
+    ) {
+      coworkJoinInputEl.value = buildCoworkInviteCode({
+        kind: 'relay',
+        address: settings.coworkRelayUrl,
+        roomCode: settings.coworkRoomCode,
+      });
+    }
+  }
+  updateCoworkInvitePreview();
+  updateJoinInputPreview();
   renderCoworkStatus();
 
   if (btnHeaderLockEl) {
@@ -868,18 +994,27 @@ async function bootstrap(): Promise<void> {
     }
 
     const target = (e.target as HTMLElement).closest<HTMLElement>(
-      '[data-action], [data-breed], [data-rendermode], [data-collar], [data-headphonemode], [data-kblayout], [data-kborient], [data-tailmode], [data-fpscap], [data-livechroma], [data-coworkmode], [data-coworklayout], [data-cowork-bubble], [data-ts-peer-url]',
+      '[data-action], [data-breed], [data-rendermode], [data-collar], [data-headphonemode], [data-kblayout], [data-kborient], [data-tailmode], [data-fpscap], [data-livechroma], [data-coworkrole], [data-coworkchannel], [data-coworklayout], [data-cowork-bubble], [data-ts-peer-url]',
     );
     if (!target) return;
 
     void initReadyPromise.then(() => {
       const tsPeerUrl = target.dataset.tsPeerUrl;
       if (tsPeerUrl) {
-        if (coworkLanHostUrlEl) coworkLanHostUrlEl.value = tsPeerUrl;
+        const pin = normalizeRoomCode(coworkJoinRoomCodeEl?.value || settings.coworkRoomCode || '') || 'LAN';
+        if (coworkJoinInputEl) {
+          coworkJoinInputEl.value = buildCoworkInviteCode({
+            kind: 'direct',
+            address: tsPeerUrl,
+            roomCode: pin,
+          });
+        }
+        updateJoinInputPreview();
         void applySettingsPatch({
-          ...readCoworkFormPatch(),
+          coworkNickname: (coworkNicknameInputEl?.value ?? settings.coworkNickname ?? '').trim().slice(0, 24),
           coworkMode: 'lan_join',
           coworkLanHostUrl: tsPeerUrl,
+          coworkRoomCode: pin,
           coworkEnabled: true,
         }).then(() => {
           void invoke('cowork_action', { payload: { type: 'reconnect' } });
@@ -888,14 +1023,24 @@ async function bootstrap(): Promise<void> {
       }
       const coworkLayoutAttr = target.dataset.coworklayout;
       if (coworkLayoutAttr === 'shared' || coworkLayoutAttr === 'dual') {
-        void applySettingsPatch({ ...readCoworkFormPatch(), coworkLayout: coworkLayoutAttr });
+        void applySettingsPatch({ coworkLayout: coworkLayoutAttr });
         return;
       }
 
-      const coworkModeAttr = target.dataset.coworkmode;
-      if (coworkModeAttr === 'relay' || coworkModeAttr === 'lan_host' || coworkModeAttr === 'lan_join') {
-        const formPatch = readCoworkFormPatch();
-        void applySettingsPatch({ ...formPatch, coworkMode: coworkModeAttr }).then(() => {
+      const coworkRoleAttr = target.dataset.coworkrole;
+      if (coworkRoleAttr === 'create' || coworkRoleAttr === 'join') {
+        coworkRoleTab = coworkRoleAttr;
+        syncUI();
+        void refreshCoworkHostInfo();
+        return;
+      }
+
+      const coworkChannelAttr = target.dataset.coworkchannel;
+      if (coworkChannelAttr === 'direct' || coworkChannelAttr === 'relay') {
+        coworkCreateChannel = coworkChannelAttr;
+        const nextMode: CoworkMode = coworkChannelAttr === 'direct' ? 'lan_host' : 'relay';
+        syncUI();
+        void applySettingsPatch({ coworkMode: nextMode }).then(() => {
           void refreshCoworkHostInfo();
         });
         return;
@@ -1031,77 +1176,116 @@ async function bootstrap(): Promise<void> {
         }
         case 'toggle-cowork': {
           const nextOn = !settings.coworkEnabled;
-          const formPatch = readCoworkFormPatch();
-          if (nextOn && (settings.coworkMode ?? 'relay') === 'relay' && !formPatch.coworkRoomCode) {
-            formPatch.coworkRoomCode = generateRoomCode();
+          if (!nextOn) {
+            void applySettingsPatch({ coworkEnabled: false });
+            break;
           }
-          void applySettingsPatch({ ...formPatch, coworkEnabled: nextOn }).then(() => {
+          const formPatch = readCoworkCreatePatch();
+          void applySettingsPatch({ ...formPatch, coworkEnabled: true }).then(() => {
             void refreshCoworkHostInfo();
+            void invoke('cowork_action', { payload: { type: 'reconnect' } });
           });
+          break;
+        }
+        case 'cowork-disconnect': {
+          void applySettingsPatch({ coworkEnabled: false });
           break;
         }
         case 'cowork-gen-room': {
           const code = generateRoomCode();
           if (coworkRoomCodeEl) coworkRoomCodeEl.value = code;
-          void applySettingsPatch({ ...readCoworkFormPatch(), coworkRoomCode: code });
+          updateCoworkInvitePreview();
+          void applySettingsPatch({ ...readCoworkCreatePatch(), coworkRoomCode: code });
           break;
         }
-        case 'cowork-copy-room': {
-          const code = normalizeRoomCode(coworkRoomCodeEl?.value || settings.coworkRoomCode || '');
-          if (!code) break;
-          void copyText(code).then(() => {
-            const btn = document.getElementById('btn-copy-room');
+        case 'cowork-copy-invite': {
+          updateCoworkInvitePreview();
+          if (!latestPrimaryInviteCode) break;
+          void copyText(latestPrimaryInviteCode).then(() => {
+            const btn = document.getElementById('btn-copy-invite');
             if (btn) {
               btn.textContent = t('menu.copied_hint');
               btn.classList.add('copied');
               setTimeout(() => {
                 btn.classList.remove('copied');
-                btn.textContent = t('cowork.btn_copy');
+                btn.textContent = t('cowork.btn_copy_invite');
               }, 1600);
             }
           });
           break;
         }
-        case 'cowork-copy-host': {
-          const addr = coworkHostInfo?.wsUrl || coworkHostAddrEl?.textContent || '';
-          if (!addr) break;
-          void copyText(addr).then(() => {
-            const btn = document.getElementById('btn-copy-host');
+        case 'cowork-copy-lan-invite': {
+          updateCoworkInvitePreview();
+          if (!latestLanInviteCode) break;
+          void copyText(latestLanInviteCode).then(() => {
+            const btn = document.getElementById('btn-copy-lan-invite');
             if (btn) {
               btn.textContent = t('menu.copied_hint');
-              btn.classList.add('copied');
               setTimeout(() => {
-                btn.classList.remove('copied');
-                btn.textContent = t('cowork.btn_copy_addr');
+                btn.textContent = t('cowork.btn_copy_lan_invite');
               }, 1600);
             }
           });
           break;
         }
-        case 'cowork-copy-ts-host': {
-          const addr =
-            coworkHostInfo?.tailscaleDnsWsUrl ||
-            coworkHostInfo?.tailscaleWsUrl ||
-            coworkTsHostAddrEl?.textContent ||
-            '';
-          if (!addr) break;
-          void copyText(addr).then(() => {
-            const btn = document.getElementById('btn-copy-ts-host');
-            if (btn) {
-              btn.textContent = t('menu.copied_hint');
-              btn.classList.add('copied');
-              setTimeout(() => {
-                btn.classList.remove('copied');
-                btn.textContent = t('cowork.btn_copy_ts');
-              }, 1600);
-            }
-          });
-          break;
-        }
-        case 'cowork-save-connect': {
-          const formPatch = readCoworkFormPatch();
+        case 'cowork-create-start': {
+          const formPatch = readCoworkCreatePatch();
           void applySettingsPatch({ ...formPatch, coworkEnabled: true }).then(() => {
             void refreshCoworkHostInfo();
+            void invoke('cowork_action', { payload: { type: 'reconnect' } });
+          });
+          break;
+        }
+        case 'cowork-paste-join': {
+          if (navigator.clipboard && navigator.clipboard.readText) {
+            void navigator.clipboard
+              .readText()
+              .then((clip) => {
+                if (!clip || !coworkJoinInputEl) return;
+                coworkJoinInputEl.value = clip.trim();
+                updateJoinInputPreview();
+              })
+              .catch(() => {
+                coworkJoinInputEl?.focus();
+              });
+          } else {
+            coworkJoinInputEl?.focus();
+          }
+          break;
+        }
+        case 'cowork-join-connect': {
+          const raw = (coworkJoinInputEl?.value || '').trim();
+          const parsed = parseCoworkInviteCode(raw);
+          if (!parsed) {
+            updateJoinInputPreview();
+            coworkJoinInputEl?.focus();
+            break;
+          }
+          const manualRoom = normalizeRoomCode(coworkJoinRoomCodeEl?.value || '');
+          const roomCode = parsed.roomCode || manualRoom || (parsed.kind === 'direct' ? 'LAN' : '');
+          if (parsed.kind === 'relay' && !roomCode) {
+            coworkJoinRoomWrapEl?.classList.remove('hidden');
+            coworkJoinRoomCodeEl?.focus();
+            break;
+          }
+          const nick = (coworkNicknameInputEl?.value ?? settings.coworkNickname ?? '').trim().slice(0, 24);
+          const patch: Partial<AppSettings> =
+            parsed.kind === 'direct'
+              ? {
+                  coworkNickname: nick,
+                  coworkMode: 'lan_join',
+                  coworkLanHostUrl: parsed.url,
+                  coworkRoomCode: roomCode || 'LAN',
+                  coworkEnabled: true,
+                }
+              : {
+                  coworkNickname: nick,
+                  coworkMode: 'relay',
+                  coworkRelayUrl: parsed.url,
+                  coworkRoomCode: roomCode,
+                  coworkEnabled: true,
+                };
+          void applySettingsPatch(patch).then(() => {
             void invoke('cowork_action', { payload: { type: 'reconnect' } });
           });
           break;
@@ -1362,6 +1546,23 @@ async function bootstrap(): Promise<void> {
       void applySettingsPatch({ opacity: 1.0 });
     });
   }
+
+  coworkRelayUrlEl?.addEventListener('input', () => updateCoworkInvitePreview());
+  coworkRoomCodeEl?.addEventListener('input', () => updateCoworkInvitePreview());
+  coworkLanPortEl?.addEventListener('input', () => updateCoworkInvitePreview());
+  coworkJoinInputEl?.addEventListener('input', () => updateJoinInputPreview());
+  coworkJoinInputEl?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      document.getElementById('btn-cowork-join')?.click();
+    }
+  });
+  coworkJoinRoomCodeEl?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      document.getElementById('btn-cowork-join')?.click();
+    }
+  });
 
   coworkCustomBubbleEl?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {

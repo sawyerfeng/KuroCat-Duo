@@ -174,6 +174,123 @@ export function normalizeRoomCode(raw: string): string {
     .slice(0, 24);
 }
 
+export interface ParsedCoworkInvite {
+  kind: 'relay' | 'direct';
+  url: string;
+  roomCode: string;
+  fromInviteUri: boolean;
+}
+
+/**
+ * Encodes a room endpoint + room code into a single shareable one-click invite code:
+ *   - Direct (LAN / Tailscale): `kuro://direct/<host:port>/<ROOM>`
+ *   - Relay (`ws://`):          `kuro://relay/<host:port[/path]>/<ROOM>`
+ *   - Relay (`wss://`):         `kuro://relays/<host[:port][/path]>/<ROOM>`
+ */
+export function buildCoworkInviteCode(opts: {
+  kind: 'relay' | 'direct';
+  address: string;
+  roomCode: string;
+}): string {
+  const trimmed = opts.address.trim();
+  if (!trimmed) return '';
+  let normalized = trimmed;
+  if (!/^wss?:\/\//i.test(normalized)) {
+    if (/^https?:\/\//i.test(normalized)) {
+      normalized = normalized.replace(/^http/i, 'ws');
+    } else {
+      normalized = `ws://${normalized}`;
+    }
+  }
+  try {
+    const parsed = new URL(normalized);
+    const isSecure = parsed.protocol === 'wss:';
+    const scheme =
+      opts.kind === 'direct' ? 'direct' : isSecure ? 'relays' : 'relay';
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    const room = normalizeRoomCode(opts.roomCode) || (opts.kind === 'direct' ? 'LAN' : 'CAT');
+    return `kuro://${scheme}/${parsed.host}${cleanPath}/${room}`;
+  } catch {
+    return '';
+  }
+}
+
+function looksLikeDirectHost(host: string, port: string): boolean {
+  const lower = host.toLowerCase();
+  if (port === '27422') return true;
+  if (port === '27423') return false;
+  if (lower.endsWith('.ts.net') || lower.endsWith('.local') || lower === 'localhost') return true;
+  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+$/.test(lower)) return true; // Tailscale CGNAT
+  if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.|127\.)/.test(lower)) return true; // LAN / loopback
+  return false;
+}
+
+/**
+ * Parses either a `kuro://...` invite code (even pasted inside chat text) or a raw server/host address.
+ */
+export function parseCoworkInviteCode(raw: string): ParsedCoworkInvite | null {
+  const input = raw.trim();
+  if (!input) return null;
+
+  // 1) Extract `kuro://(direct|relay|relays)/...` even if wrapped in WeChat/Slack message text
+  const uriMatch = input.match(/kuro:\/\/(direct|relays?)\/([^\s"'<>]+)/i);
+  if (uriMatch) {
+    const kindRaw = uriMatch[1].toLowerCase();
+    const rest = uriMatch[2].replace(/[.,;!?。，；！？]+$/, '');
+    const lastSlash = rest.lastIndexOf('/');
+    const hostAndPath = lastSlash > 0 ? rest.slice(0, lastSlash) : rest;
+    const rawRoom = lastSlash > 0 ? rest.slice(lastSlash + 1) : '';
+    const proto = kindRaw === 'relays' ? 'wss://' : 'ws://';
+    const kind: 'relay' | 'direct' = kindRaw === 'direct' ? 'direct' : 'relay';
+    try {
+      const parsed = new URL(`${proto}${hostAndPath}`);
+      if (!parsed.port && proto === 'ws://') {
+        parsed.port = kind === 'direct' ? '27422' : '27423';
+      }
+      const cleanPath = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, '');
+      const roomCode = normalizeRoomCode(rawRoom) || (kind === 'direct' ? 'LAN' : '');
+      return {
+        kind,
+        url: `${parsed.protocol}//${parsed.host}${cleanPath}`,
+        roomCode,
+        fromInviteUri: true,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  // 2) Fallback: raw URL / IP / Tailscale hostname
+  const token = input.split(/\s+/)[0] || '';
+  if (!token) return null;
+  let candidate = token;
+  if (!/^wss?:\/\//i.test(candidate)) {
+    if (/^https?:\/\//i.test(candidate)) {
+      candidate = candidate.replace(/^http/i, 'ws');
+    } else {
+      candidate = `ws://${candidate}`;
+    }
+  }
+  try {
+    const parsed = new URL(candidate);
+    const roomFromQuery = normalizeRoomCode(parsed.searchParams.get('room') || '');
+    const isSecure = parsed.protocol === 'wss:';
+    const direct = !isSecure && looksLikeDirectHost(parsed.hostname, parsed.port);
+    if (!parsed.port && !isSecure) {
+      parsed.port = direct ? '27422' : '27423';
+    }
+    const cleanPath = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, '');
+    return {
+      kind: direct ? 'direct' : 'relay',
+      url: `${parsed.protocol}//${parsed.host}${cleanPath}`,
+      roomCode: roomFromQuery,
+      fromInviteUri: false,
+    };
+  } catch {
+    return null;
+  }
+}
+
 // ---- Web Crypto AES-256-GCM End-to-End Encryption (Zero dependencies) ----
 
 const textEncoder = new TextEncoder();
