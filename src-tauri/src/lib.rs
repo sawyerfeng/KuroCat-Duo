@@ -1073,6 +1073,9 @@ fn update_settings(app: AppHandle, state: State<'_, AppState>, mut patch: AppSet
     patch.cowork_lan_host_url = config::normalize_cowork_url(&patch.cowork_lan_host_url, "");
     patch.cowork_nickname = config::normalize_cowork_nickname(&patch.cowork_nickname);
     patch.cowork_layout = config::normalize_cowork_layout(&patch.cowork_layout);
+    patch.cowork_status = config::normalize_cowork_status(&patch.cowork_status);
+    patch.cowork_status_text = config::normalize_cowork_status_text(&patch.cowork_status_text);
+    patch.offwork_time = config::normalize_offwork_time(&patch.offwork_time);
 
     let (
         prev_autostart,

@@ -19,6 +19,7 @@ import type {
   CoworkPeerInfo,
   CoworkPeerProfile,
   CoworkPomoEvent,
+  CoworkStatusPreset,
   CoworkStatusSnapshot,
 } from './coworkClient';
 import { t } from './i18n';
@@ -66,6 +67,8 @@ const DEFAULT_PEER_PROFILE: CoworkPeerProfile = {
   keyboardOrientation: 'cat',
   tailKeyMode: 'smart',
   tailKeyIds: [...DEFAULT_TAIL_KEY_IDS],
+  status: '',
+  statusText: '',
 };
 
 /**
@@ -95,6 +98,8 @@ export class CoWorkDeskController {
   private localFpsCap = 0;
   private localOpacity = '1';
   private localNickname = '';
+  private localStatus: CoworkStatusPreset = '';
+  private localStatusText = '';
   private isWin7Ulw = false;
   private peerBubbleTimer: number | null = null;
   private readonly peerPetStroke = new PetStrokeDetector();
@@ -186,7 +191,6 @@ export class CoWorkDeskController {
     this.els.deskStageEl.classList.toggle('cowork-active', enabled);
     this.els.deskStageEl.classList.toggle('cowork-shared', enabled && this.coworkLayout === 'shared');
     this.els.peerSlotEl.classList.toggle('hidden', !enabled);
-    this.els.localNameplateEl.classList.toggle('hidden', !enabled);
     this.els.peerNameplateEl.classList.toggle('hidden', !enabled);
 
     if (!enabled) {
@@ -201,6 +205,7 @@ export class CoWorkDeskController {
       this.currentPeekPreview = 'none';
       this.els.deskStageEl.classList.remove('cowork-peeking');
       this.stopAndDisposePeer();
+      this.updateNameplates();
       return;
     }
 
@@ -221,6 +226,8 @@ export class CoWorkDeskController {
     fpsCap: number;
     cssOpacity: string;
     nickname: string;
+    status?: CoworkStatusPreset;
+    statusText?: string;
     coworkLayout: CoworkLayout;
     keyboardLayout: KeyboardLayoutId;
     keyboardOrientation: KeyboardOrientation;
@@ -233,6 +240,8 @@ export class CoWorkDeskController {
     this.localFpsCap = params.fpsCap;
     this.localOpacity = params.cssOpacity;
     this.localNickname = params.nickname;
+    this.localStatus = params.status || '';
+    this.localStatusText = (params.statusText || '').trim();
     this.coworkLayout = params.coworkLayout;
     this.localKbLayout = params.keyboardLayout;
     this.localKbOrient = params.keyboardOrientation;
@@ -783,10 +792,53 @@ export class CoWorkDeskController {
     }, 3200);
   }
 
+  private formatPersistentStatus(
+    status?: CoworkStatusPreset | string,
+    customText?: string,
+  ): string {
+    switch (status) {
+      case 'working':
+        return t('cowork.st_working');
+      case 'slacking':
+        return t('cowork.st_slacking');
+      case 'away':
+        return t('cowork.st_away');
+      case 'overtime':
+        return t('cowork.st_overtime');
+      case 'meeting':
+        return t('cowork.st_meeting');
+      case 'custom': {
+        const clean = (customText || '').trim();
+        return clean ? `✨ ${clean}` : '';
+      }
+      default:
+        return '';
+    }
+  }
+
   private updateNameplates(): void {
-    if (!this.enabled) return;
+    const localBadge = this.formatPersistentStatus(this.localStatus, this.localStatusText);
+    if (!this.enabled) {
+      if (localBadge) {
+        this.els.localNameplateEl.classList.remove('hidden');
+        this.els.localNameplateEl.classList.add('is-solo-status');
+        this.els.localNameplateEl.dataset.status = this.localStatus || '';
+        this.els.localNameplateEl.textContent = localBadge;
+      } else {
+        this.els.localNameplateEl.classList.add('hidden');
+        this.els.localNameplateEl.classList.remove('is-solo-status');
+        delete this.els.localNameplateEl.dataset.status;
+      }
+      return;
+    }
+    this.els.localNameplateEl.classList.remove('hidden', 'is-solo-status');
     const myName = this.localNickname.trim() || t('cowork.default_me_name');
-    this.els.localNameplateEl.textContent = `● ${myName}`;
+    this.els.localNameplateEl.textContent = localBadge ? `● ${myName} · ${localBadge}` : `● ${myName}`;
+    if (this.localStatus) {
+      this.els.localNameplateEl.dataset.status = this.localStatus;
+    } else {
+      delete this.els.localNameplateEl.dataset.status;
+    }
 
     if (this.peerConnected) {
       const typing = performance.now() - this.lastPeerTypingAt < 3000;
@@ -795,11 +847,23 @@ export class CoWorkDeskController {
         : typing
           ? `⌨️`
           : `🟢`;
-      this.els.peerNameplateEl.textContent = `${stateTag} ${this.getPeerDisplayName()}`;
+      const peerBadge = this.formatPersistentStatus(
+        this.peerProfile.status,
+        this.peerProfile.statusText,
+      );
+      this.els.peerNameplateEl.textContent = peerBadge
+        ? `${stateTag} ${this.getPeerDisplayName()} · ${peerBadge}`
+        : `${stateTag} ${this.getPeerDisplayName()}`;
       this.els.peerNameplateEl.classList.add('is-online');
+      if (this.peerProfile.status) {
+        this.els.peerNameplateEl.dataset.status = this.peerProfile.status;
+      } else {
+        delete this.els.peerNameplateEl.dataset.status;
+      }
     } else {
       this.els.peerNameplateEl.textContent = `○ ${t('cowork.waiting_short')}`;
       this.els.peerNameplateEl.classList.remove('is-online');
+      delete this.els.peerNameplateEl.dataset.status;
     }
   }
 

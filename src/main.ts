@@ -30,6 +30,7 @@ import {
   type CoworkMode,
   type CoworkPeerProfile,
   type CoworkPomoEvent,
+  type CoworkStatusPreset,
   type CoworkStatusSnapshot,
 } from './coworkClient';
 import { CoWorkDeskController } from './coworkDesk';
@@ -86,6 +87,10 @@ interface AppSettings {
   coworkPrivacyMask?: boolean;
   coworkSyncAi?: boolean;
   coworkLayout?: CoworkLayout;
+  coworkStatus?: CoworkStatusPreset;
+  coworkStatusText?: string;
+  offworkEnabled?: boolean;
+  offworkTime?: string;
 }
 
 type InputEvent =
@@ -143,7 +148,7 @@ function saveDismissedVersion(version: string): void {
   }
 }
 
-let appVersion = '1.0.7';
+let appVersion = '1.0.8';
 let latestUpdateInfo: UpdateInfo | null = null;
 let updateBusy = false;
 let dismissedVersion: string | null = loadDismissedVersion();
@@ -201,6 +206,10 @@ let settings: AppSettings = {
   coworkPrivacyMask: true,
   coworkSyncAi: true,
   coworkLayout: 'shared',
+  coworkStatus: '',
+  coworkStatusText: '',
+  offworkEnabled: false,
+  offworkTime: '18:00',
 };
 
 let catList: CatSkinConfig[] = [...DEFAULT_BUILTIN_CATS];
@@ -300,7 +309,93 @@ function buildLocalCoworkProfile(): CoworkPeerProfile {
         ? settings.tailKeyMode
         : 'smart',
     tailKeyIds: Array.isArray(settings.tailKeyIds) ? settings.tailKeyIds : [...DEFAULT_TAIL_KEY_IDS],
+    status: normalizeCoworkStatusPreset(settings.coworkStatus),
+    statusText: (settings.coworkStatusText || '').trim().slice(0, 16),
   };
+}
+
+function normalizeCoworkStatusPreset(raw?: string): CoworkStatusPreset {
+  if (
+    raw === 'working' ||
+    raw === 'slacking' ||
+    raw === 'away' ||
+    raw === 'overtime' ||
+    raw === 'meeting' ||
+    raw === 'custom'
+  ) {
+    return raw;
+  }
+  return '';
+}
+
+const offworkPillEl = document.getElementById('offwork-pill') as HTMLDivElement | null;
+const offworkPillTextEl = document.getElementById('offwork-pill-text') as HTMLSpanElement | null;
+let offworkWasCountingDown = false;
+let lastOffworkCelebratedDay = '';
+
+function formatHms(totalSec: number): string {
+  const s = Math.max(0, Math.floor(totalSec));
+  const hh = Math.floor(s / 3600);
+  const mm = Math.floor((s % 3600) / 60);
+  const ss = s % 60;
+  if (hh > 0) {
+    return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+  }
+  return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+}
+
+function updateOffworkCountdown(): void {
+  if (!offworkPillEl || !offworkPillTextEl) return;
+  if (!settings.offworkEnabled) {
+    offworkPillEl.classList.add('hidden');
+    offworkWasCountingDown = false;
+    return;
+  }
+
+  const rawTime = (settings.offworkTime || '18:00').trim();
+  const match = rawTime.match(/^(\d{1,2}):(\d{2})$/);
+  const targetH = match ? Math.min(23, Math.max(0, Number(match[1]))) : 18;
+  const targetM = match ? Math.min(59, Math.max(0, Number(match[2]))) : 0;
+
+  const now = new Date();
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), targetH, targetM, 0, 0);
+  const diffMs = target.getTime() - now.getTime();
+  const dayKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+
+  offworkPillEl.classList.remove('hidden', 'is-soon', 'is-done', 'is-overtime');
+
+  if (diffMs > 0) {
+    offworkWasCountingDown = true;
+    const totalSec = Math.ceil(diffMs / 1000);
+    const soon = totalSec <= 30 * 60;
+    if (soon) offworkPillEl.classList.add('is-soon');
+    const icon = soon ? '✨' : '🕒';
+    offworkPillTextEl.textContent = `${icon} ${t('cowork.offwork_left', { time: formatHms(totalSec) })}`;
+    return;
+  }
+
+  // Reached or passed today's off-work time!
+  if (offworkWasCountingDown && lastOffworkCelebratedDay !== dayKey) {
+    offworkWasCountingDown = false;
+    lastOffworkCelebratedDay = dayKey;
+    const msg = t('cowork.offwork_celebrate_bubble');
+    if (isDualStageActive()) {
+      triggerBothCelebrate(msg);
+      coworkClient.sendBubble({ emoji: '🎉', text: msg, ttlMs: 5500 });
+    } else {
+      getLocalActiveEngine().triggerCoWorkGreet('celebrate', 1);
+      agentCompanion.handleEvent({ kind: 'bubble', text: msg, ttlMs: 5500 });
+    }
+  }
+
+  if (settings.coworkStatus === 'overtime') {
+    const overSec = Math.floor(Math.abs(diffMs) / 1000);
+    offworkPillEl.classList.add('is-overtime');
+    offworkPillTextEl.textContent = `🔥 ${t('cowork.offwork_overtime', { time: formatHms(overSec) })}`;
+  } else {
+    offworkPillEl.classList.add('is-done');
+    offworkPillTextEl.textContent = `🎉 ${t('cowork.offwork_done')}`;
+  }
 }
 
 function applyLocalHeadphonesOnly(): void {
@@ -663,11 +758,14 @@ function syncCoworkStageVisuals(): void {
     fpsCap: fpsCapNum,
     cssOpacity,
     nickname: settings.coworkNickname || '',
+    status: normalizeCoworkStatusPreset(settings.coworkStatus),
+    statusText: settings.coworkStatusText || '',
     coworkLayout,
     keyboardLayout: kbLayout,
     keyboardOrientation: kbOrient,
   });
   coworkDesk.setEnabled(dualActive);
+  updateOffworkCountdown();
 
   requestAnimationFrame(() => {
     engine.resize();
@@ -2296,6 +2394,7 @@ async function bootstrap(): Promise<void> {
   }, 250);
 
   window.setInterval(() => {
+    updateOffworkCountdown();
     if (!isDualStageActive()) return;
     coworkTogetherSeconds += 1;
     const now = Date.now();

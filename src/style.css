@@ -161,6 +161,42 @@ html.win7-ulw-mode .tail-picker-bar {
   color: #f3fde0;
 }
 
+.pet-nameplate[data-status='working'] {
+  border-color: rgba(200, 245, 56, 0.62);
+  color: #ecfccb;
+}
+
+.pet-nameplate[data-status='slacking'] {
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #e0f2fe;
+}
+
+.pet-nameplate[data-status='away'] {
+  border-color: rgba(251, 191, 36, 0.65);
+  color: #fef3c7;
+}
+
+.pet-nameplate[data-status='overtime'] {
+  border-color: rgba(249, 115, 22, 0.78);
+  color: #ffedd5;
+}
+
+.pet-nameplate[data-status='meeting'] {
+  border-color: rgba(167, 139, 250, 0.68);
+  color: #ede9fe;
+}
+
+.pet-nameplate[data-status='custom'] {
+  border-color: rgba(244, 114, 182, 0.62);
+  color: #fce7f3;
+}
+
+.desk-stage.peek-edge-right .pet-nameplate.is-solo-status,
+.desk-stage.peek-edge-left .pet-nameplate.is-solo-status {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .desk-stage.cowork-peeking .pet-nameplate,
 .desk-stage.cowork-peeking .peer-interact-dock,
 .desk-stage.cowork-peeking .peer-highfive-cta {
@@ -440,6 +476,67 @@ html.win7-ulw-mode .tail-picker-bar {
 .cowork-pomo-pill.is-break {
   border-color: rgba(96, 165, 250, 0.58);
   color: #dbeafe;
+}
+
+.offwork-pill {
+  position: fixed;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3.5px 11px;
+  border-radius: 999px;
+  background: rgba(18, 20, 26, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
+  color: #e5e7eb;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 9985;
+  backdrop-filter: blur(10px);
+  transition: top 0.16s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.offwork-pill.hidden {
+  display: none !important;
+}
+
+.cowork-pomo-pill:not(.hidden) ~ .offwork-pill {
+  top: 38px;
+}
+
+.offwork-pill.is-soon {
+  border-color: rgba(250, 204, 21, 0.65);
+  color: #fef08a;
+}
+
+.offwork-pill.is-done {
+  border-color: rgba(200, 245, 56, 0.72);
+  background: rgba(24, 32, 16, 0.9);
+  color: #e4f9a0;
+}
+
+.offwork-pill.is-overtime {
+  border-color: rgba(249, 115, 22, 0.78);
+  background: rgba(38, 18, 12, 0.9);
+  color: #fed7aa;
+}
+
+.desk-stage.peek-edge-right ~ .offwork-pill {
+  left: auto;
+  right: 8px;
+  transform: none;
+}
+
+.desk-stage.peek-edge-left ~ .offwork-pill {
+  left: 8px;
+  right: auto;
+  transform: none;
 }
 
 .cowork-pomo-pill.hidden {
@@ -2722,4 +2819,75 @@ html.win7-ulw-mode .scheme-a-menu #collar-row {
 
 .cowork-ledger-bar.hidden {
   display: none !important;
+}
+
+.cowork-status-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.cowork-status-chip {
+  padding: 5.5px 4px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.05);
+  color: #d1d5db;
+  font-size: 10.8px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.cowork-status-chip:hover {
+  background: rgba(200, 245, 56, 0.12);
+  border-color: rgba(200, 245, 56, 0.36);
+  color: #f3fde0;
+}
+
+.cowork-status-chip.active {
+  background: rgba(200, 245, 56, 0.22);
+  border-color: #c8f538;
+  color: #f3fde0;
+}
+
+.cowork-status-chip.is-clear {
+  color: #9ca3af;
+}
+
+.cowork-status-chip.is-clear:hover {
+  background: rgba(248, 113, 113, 0.14);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+
+.cowork-offwork-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cowork-offwork-body.hidden {
+  display: none !important;
+}
+
+.cowork-time-input {
+  flex: 1 1 auto;
+  font-variant-numeric: tabular-nums;
+  color-scheme: dark;
+}
+
+.cowork-offwork-presets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.cowork-offwork-presets .cowork-mini-btn.active {
+  background: rgba(200, 245, 56, 0.22);
+  border-color: #c8f538;
+  color: #f3fde0;
 }

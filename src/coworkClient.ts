@@ -9,6 +9,14 @@ export type CoworkMode = 'relay' | 'lan_host' | 'lan_join';
 export type CoworkLayout = 'shared' | 'dual';
 export type CoworkRenderMode = '2d' | '3d';
 export type CoworkHeadphoneMode = 'auto' | 'on' | 'off';
+export type CoworkStatusPreset =
+  | ''
+  | 'working'
+  | 'slacking'
+  | 'away'
+  | 'overtime'
+  | 'meeting'
+  | 'custom';
 export type CoworkInteractAction =
   | 'pet'
   | 'boop'
@@ -74,6 +82,8 @@ export interface CoworkPeerProfile {
   keyboardOrientation: KeyboardOrientation;
   tailKeyMode: TailKeyMode;
   tailKeyIds: string[];
+  status?: CoworkStatusPreset;
+  statusText?: string;
 }
 
 export type CoworkInputEvent =

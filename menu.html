@@ -456,6 +456,57 @@
             </div>
           </section>
 
+          <!-- Card 2.5: Persistent Status Badge & Off-Work Countdown (Works Solo & Syncs in Co-Work!) -->
+          <section class="menu-card" id="cowork-status-card">
+            <div class="card-head">
+              <span class="card-title" data-i18n="cowork.status_section">持续状态 &amp; 下班倒计时</span>
+            </div>
+
+            <div class="cowork-status-grid">
+              <button class="cowork-status-chip" data-coworkstatus="working" type="button" data-i18n="cowork.st_working">💼 工作中</button>
+              <button class="cowork-status-chip" data-coworkstatus="slacking" type="button" data-i18n="cowork.st_slacking">🐟 摸鱼中</button>
+              <button class="cowork-status-chip" data-coworkstatus="away" type="button" data-i18n="cowork.st_away">🚶 离开</button>
+              <button class="cowork-status-chip" data-coworkstatus="overtime" type="button" data-i18n="cowork.st_overtime">🔥 加班中</button>
+              <button class="cowork-status-chip" data-coworkstatus="meeting" type="button" data-i18n="cowork.st_meeting">📞 开会中</button>
+              <button class="cowork-status-chip is-clear" data-coworkstatus="" type="button" data-i18n="cowork.st_clear">✕ 清除</button>
+            </div>
+
+            <div class="cowork-inline-group">
+              <input
+                type="text"
+                id="cowork-custom-status"
+                class="cowork-input"
+                maxlength="16"
+                data-i18n-placeholder="cowork.custom_status_placeholder"
+                placeholder="自定义持续状态（如：喝奶茶）…"
+              />
+              <button class="cowork-mini-btn accent" data-action="cowork-set-custom-status" type="button" data-i18n="cowork.btn_set_status">设置</button>
+            </div>
+
+            <div class="card-divider"></div>
+
+            <button class="toggle-row" data-action="toggle-offwork" type="button" role="switch" aria-checked="false" id="sw-offwork">
+              <span class="toggle-label-wrap">
+                <span class="toggle-label" data-i18n="cowork.offwork_toggle">⏰ 下班倒计时</span>
+                <span class="port-pill" id="offwork-time-pill">18:00</span>
+              </span>
+              <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+            </button>
+
+            <div class="cowork-offwork-body hidden" id="offwork-body">
+              <div class="cowork-inline-group">
+                <label class="cowork-field-label" for="offwork-time-input" data-i18n="cowork.offwork_time_label">下班时间</label>
+                <input type="time" id="offwork-time-input" class="cowork-input cowork-time-input" value="18:00" />
+              </div>
+              <div class="cowork-offwork-presets">
+                <button class="cowork-mini-btn" data-offworkpreset="17:30" type="button">17:30</button>
+                <button class="cowork-mini-btn" data-offworkpreset="18:00" type="button">18:00</button>
+                <button class="cowork-mini-btn" data-offworkpreset="19:00" type="button">19:00</button>
+                <button class="cowork-mini-btn" data-offworkpreset="21:00" type="button">21:00</button>
+              </div>
+            </div>
+          </section>
+
           <!-- Card 3: Co-Working Interactions, Status Bubbles & Shared Pomodoro -->
           <section class="menu-card" id="cowork-interact-card">
             <div class="card-head">
@@ -713,7 +764,7 @@
       <!-- Fixed Bottom Footer -->
       <div class="tab-footer">
         <button class="footer-btn" data-action="check-update" id="btn-check-update" type="button">
-          <span id="update-hint">检查更新 v1.0.7</span>
+          <span id="update-hint">检查更新 v1.0.8</span>
         </button>
         <button class="footer-btn danger" data-action="quit" data-i18n="menu.quit" type="button">退出</button>
       </div>

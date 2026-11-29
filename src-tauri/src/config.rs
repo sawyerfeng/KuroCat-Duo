@@ -184,6 +184,38 @@ pub fn normalize_cowork_layout(raw: &str) -> String {
     }
 }
 
+pub fn normalize_cowork_status(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "working" => "working".to_string(),
+        "slacking" => "slacking".to_string(),
+        "away" => "away".to_string(),
+        "overtime" => "overtime".to_string(),
+        "meeting" => "meeting".to_string(),
+        "custom" => "custom".to_string(),
+        _ => String::new(),
+    }
+}
+
+pub fn normalize_cowork_status_text(raw: &str) -> String {
+    raw.trim().chars().take(16).collect()
+}
+
+pub fn default_offwork_time() -> String {
+    "18:00".to_string()
+}
+
+pub fn normalize_offwork_time(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some((hh, mm)) = trimmed.split_once(':') {
+        if let (Ok(h), Ok(m)) = (hh.parse::<u8>(), mm.parse::<u8>()) {
+            if h < 24 && m < 60 {
+                return format!("{:02}:{:02}", h, m);
+            }
+        }
+    }
+    default_offwork_time()
+}
+
 pub fn default_keyboard_layout() -> String {
     if cfg!(feature = "layout-108") {
         "108".to_string()
@@ -333,6 +365,14 @@ pub struct AppSettings {
     pub cowork_sync_ai: bool,
     #[serde(default = "default_cowork_layout")]
     pub cowork_layout: String,
+    #[serde(default)]
+    pub cowork_status: String,
+    #[serde(default)]
+    pub cowork_status_text: String,
+    #[serde(default)]
+    pub offwork_enabled: bool,
+    #[serde(default = "default_offwork_time")]
+    pub offwork_time: String,
 }
 
 impl Default for AppSettings {
@@ -381,6 +421,10 @@ impl Default for AppSettings {
             cowork_privacy_mask: default_cowork_privacy_mask(),
             cowork_sync_ai: default_cowork_sync_ai(),
             cowork_layout: default_cowork_layout(),
+            cowork_status: String::new(),
+            cowork_status_text: String::new(),
+            offwork_enabled: false,
+            offwork_time: default_offwork_time(),
         }
     }
 }
@@ -437,6 +481,9 @@ pub fn load_settings() -> AppSettings {
             parsed.cowork_lan_host_url = normalize_cowork_url(&parsed.cowork_lan_host_url, "");
             parsed.cowork_nickname = normalize_cowork_nickname(&parsed.cowork_nickname);
             parsed.cowork_layout = normalize_cowork_layout(&parsed.cowork_layout);
+            parsed.cowork_status = normalize_cowork_status(&parsed.cowork_status);
+            parsed.cowork_status_text = normalize_cowork_status_text(&parsed.cowork_status_text);
+            parsed.offwork_time = normalize_offwork_time(&parsed.offwork_time);
             return parsed;
         }
     }

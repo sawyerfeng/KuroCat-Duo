@@ -11,6 +11,7 @@ import {
   parseCoworkInviteCode,
   type CoworkLayout,
   type CoworkMode,
+  type CoworkStatusPreset,
   type CoworkStatusSnapshot,
 } from './coworkClient';
 import {
@@ -62,6 +63,10 @@ interface AppSettings {
   coworkPrivacyMask?: boolean;
   coworkSyncAi?: boolean;
   coworkLayout?: CoworkLayout;
+  coworkStatus?: CoworkStatusPreset;
+  coworkStatusText?: string;
+  offworkEnabled?: boolean;
+  offworkTime?: string;
 }
 
 interface TailscalePeerInfo {
@@ -159,7 +164,7 @@ let catList: CatSkinConfig[] = [...DEFAULT_BUILTIN_CATS];
 let resolvedBackendLocale: string | null = null;
 let sliderDragging = false;
 let opacitySliderDragging = false;
-let currentAppVersion = '1.0.7';
+let currentAppVersion = '1.0.8';
 let cachedUpdateInfo: UpdateInfo | null = null;
 let updateBusy = false;
 let activeTab: MenuTabId = 'appearance';
@@ -216,6 +221,10 @@ const btnCoworkStopJoinEl = document.getElementById('btn-cowork-stop-join') as H
 const coworkTsPeersWrapEl = document.getElementById('cowork-ts-peers-wrap') as HTMLDivElement | null;
 const coworkTsPeersListEl = document.getElementById('cowork-ts-peers-list') as HTMLDivElement | null;
 const coworkCustomBubbleEl = document.getElementById('cowork-custom-bubble') as HTMLInputElement | null;
+const coworkCustomStatusEl = document.getElementById('cowork-custom-status') as HTMLInputElement | null;
+const offworkTimePillEl = document.getElementById('offwork-time-pill') as HTMLSpanElement | null;
+const offworkBodyEl = document.getElementById('offwork-body') as HTMLDivElement | null;
+const offworkTimeInputEl = document.getElementById('offwork-time-input') as HTMLInputElement | null;
 const coworkLedgerEl = document.getElementById('cowork-session-ledger') as HTMLDivElement | null;
 
 type CoworkRoleTab = 'create' | 'join';
@@ -568,6 +577,22 @@ function syncUI(): void {
   setToggleSwitch('sw-cowork', Boolean(settings.coworkEnabled));
   setToggleSwitch('sw-cowork-privacy', settings.coworkPrivacyMask !== false);
   setToggleSwitch('sw-cowork-ai', settings.coworkSyncAi !== false);
+  setToggleSwitch('sw-offwork', Boolean(settings.offworkEnabled));
+
+  const curStatus = settings.coworkStatus || '';
+  document.querySelectorAll<HTMLButtonElement>('[data-coworkstatus]').forEach((btn) => {
+    const val = btn.dataset.coworkstatus ?? '';
+    btn.classList.toggle('active', val !== '' && val === curStatus);
+  });
+  const offworkTime = settings.offworkTime || '18:00';
+  if (offworkTimePillEl) {
+    offworkTimePillEl.textContent = offworkTime;
+    offworkTimePillEl.classList.toggle('hidden', !settings.offworkEnabled);
+  }
+  offworkBodyEl?.classList.toggle('hidden', !settings.offworkEnabled);
+  document.querySelectorAll<HTMLButtonElement>('[data-offworkpreset]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.offworkpreset === offworkTime);
+  });
 
   const coworkLayout: CoworkLayout = settings.coworkLayout === 'dual' ? 'dual' : 'shared';
   document.querySelectorAll<HTMLButtonElement>('[data-coworklayout]').forEach((btn) => {
@@ -609,6 +634,8 @@ function syncUI(): void {
   syncInputIfUnfocused(coworkRoomCodeEl, settings.coworkRoomCode || '');
   syncInputIfUnfocused(coworkLanPortEl, String(settings.coworkLanPort || 27422));
   syncInputIfUnfocused(coworkJoinRoomCodeEl, settings.coworkRoomCode || '');
+  syncInputIfUnfocused(coworkCustomStatusEl, settings.coworkStatusText || '');
+  syncInputIfUnfocused(offworkTimeInputEl, offworkTime);
   // Pre-fill Join input with the last connected invite code if empty
   if (coworkJoinInputEl && document.activeElement !== coworkJoinInputEl && !coworkJoinInputEl.value.trim()) {
     if (settings.coworkMode === 'lan_join' && settings.coworkLanHostUrl) {
@@ -994,7 +1021,7 @@ async function bootstrap(): Promise<void> {
     }
 
     const target = (e.target as HTMLElement).closest<HTMLElement>(
-      '[data-action], [data-breed], [data-rendermode], [data-collar], [data-headphonemode], [data-kblayout], [data-kborient], [data-tailmode], [data-fpscap], [data-livechroma], [data-coworkrole], [data-coworkchannel], [data-coworklayout], [data-cowork-bubble], [data-ts-peer-url]',
+      '[data-action], [data-breed], [data-rendermode], [data-collar], [data-headphonemode], [data-kblayout], [data-kborient], [data-tailmode], [data-fpscap], [data-livechroma], [data-coworkrole], [data-coworkchannel], [data-coworklayout], [data-coworkstatus], [data-offworkpreset], [data-cowork-bubble], [data-ts-peer-url]',
     );
     if (!target) return;
 
@@ -1043,6 +1070,25 @@ async function bootstrap(): Promise<void> {
         void applySettingsPatch({ coworkMode: nextMode }).then(() => {
           void refreshCoworkHostInfo();
         });
+        return;
+      }
+
+      const coworkStatusAttr = target.dataset.coworkstatus;
+      if (coworkStatusAttr !== undefined) {
+        const nextStatus: CoworkStatusPreset =
+          coworkStatusAttr === ''
+            ? ''
+            : settings.coworkStatus === coworkStatusAttr
+              ? ''
+              : (coworkStatusAttr as CoworkStatusPreset);
+        void applySettingsPatch({ coworkStatus: nextStatus });
+        return;
+      }
+
+      const offworkPreset = target.dataset.offworkpreset;
+      if (offworkPreset) {
+        if (offworkTimeInputEl) offworkTimeInputEl.value = offworkPreset;
+        void applySettingsPatch({ offworkEnabled: true, offworkTime: offworkPreset });
         return;
       }
 
@@ -1189,6 +1235,21 @@ async function bootstrap(): Promise<void> {
         }
         case 'cowork-disconnect': {
           void applySettingsPatch({ coworkEnabled: false });
+          break;
+        }
+        case 'cowork-set-custom-status': {
+          const text = (coworkCustomStatusEl?.value || '').trim().slice(0, 16);
+          if (!text) {
+            void applySettingsPatch({ coworkStatus: '', coworkStatusText: '' });
+          } else {
+            void applySettingsPatch({ coworkStatus: 'custom', coworkStatusText: text });
+          }
+          break;
+        }
+        case 'toggle-offwork': {
+          const nextOn = !settings.offworkEnabled;
+          const timeVal = (offworkTimeInputEl?.value || settings.offworkTime || '18:00').trim();
+          void applySettingsPatch({ offworkEnabled: nextOn, offworkTime: timeVal });
           break;
         }
         case 'cowork-gen-room': {
@@ -1561,6 +1622,25 @@ async function bootstrap(): Promise<void> {
     if (e.key === 'Enter') {
       e.preventDefault();
       document.getElementById('btn-cowork-join')?.click();
+    }
+  });
+
+  coworkCustomStatusEl?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const text = coworkCustomStatusEl.value.trim().slice(0, 16);
+      if (!text) {
+        void applySettingsPatch({ coworkStatus: '', coworkStatusText: '' });
+      } else {
+        void applySettingsPatch({ coworkStatus: 'custom', coworkStatusText: text });
+      }
+    }
+  });
+
+  offworkTimeInputEl?.addEventListener('change', () => {
+    const val = (offworkTimeInputEl.value || '').trim();
+    if (/^\d{1,2}:\d{2}$/.test(val)) {
+      void applySettingsPatch({ offworkEnabled: true, offworkTime: val });
     }
   });
 
